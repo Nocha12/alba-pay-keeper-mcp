@@ -1,0 +1,98 @@
+// 기대값은 손 계산과 고용노동부 고시 수치에서 가져온다(코드와 같은 식으로 다시 계산하지 않는다).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { weeklyHolidayPay, checkMinimumWage, severancePay, payNotice } from '../src/pay.js';
+
+test('주 20시간·시급 10,700원이면 주휴수당은 42,800원', () => {
+  const r = weeklyHolidayPay({ weeklyHours: 20, hourlyWage: 10700 });
+  assert.equal(r.eligible, true);
+  assert.equal(r.paidHours, 4);
+  assert.equal(r.amount, 42800);
+});
+test('주 14시간이면 주휴수당 대상이 아니다', () => {
+  const r = weeklyHolidayPay({ weeklyHours: 14, hourlyWage: 10700 });
+  assert.equal(r.eligible, false);
+  assert.equal(r.amount, 0);
+});
+test('주 48시간이어도 주휴는 8시간분(85,600원)까지', () => {
+  assert.equal(weeklyHolidayPay({ weeklyHours: 48, hourlyWage: 10700 }).amount, 85600);
+});
+test('주휴수당: 시간·시급이 숫자가 아니면 오류', () => {
+  assert.throws(() => weeklyHolidayPay({ weeklyHours: -1, hourlyWage: 10700 }), /weeklyHours/);
+  assert.throws(() => weeklyHolidayPay({ weeklyHours: 20, hourlyWage: 'x' }), /hourlyWage/);
+});
+
+test('2027년 시급 10,500원은 최저임금에 시간당 200원 모자란다', () => {
+  const r = checkMinimumWage({ year: 2027, hourlyWage: 10500 });
+  assert.equal(r.minimumHourly, 10700);
+  assert.equal(r.ok, false);
+  assert.equal(r.shortPerHour, 200);
+});
+test('같은 10,500원이 2026년에는 최저임금 이상이다', () => {
+  const r = checkMinimumWage({ year: 2026, hourlyWage: 10500 });
+  assert.equal(r.minimumHourly, 10320);
+  assert.equal(r.ok, true);
+  assert.equal(r.shortPerHour, 0);
+});
+test('주 40시간 월급제의 2027년 최저 월급은 고시 월 환산액 2,236,300원', () => {
+  const r = checkMinimumWage({ year: 2027, monthlyWage: 2200000, weeklyHours: 40 });
+  assert.equal(r.monthlyHours, 209);
+  assert.equal(r.minimumMonthly, 2236300);
+  assert.equal(r.ok, false);
+  assert.equal(r.shortPerMonth, 36300);
+});
+test('2026년 주 40시간 최저 월급은 고시 월 환산액 2,156,880원', () => {
+  const r = checkMinimumWage({ year: 2026, monthlyWage: 2156880, weeklyHours: 40 });
+  assert.equal(r.minimumMonthly, 2156880);
+  assert.equal(r.ok, true);
+});
+test('수습 감액(1년 이상 계약·3개월 이내)이면 2027년 기준은 9,630원', () => {
+  const r = checkMinimumWage({ year: 2027, hourlyWage: 9700, probation: true });
+  assert.equal(r.minimumHourly, 9630);
+  assert.equal(r.ok, true);
+});
+test('단순노무 직종은 수습이어도 감액하지 않는다', () => {
+  const r = checkMinimumWage({ year: 2027, hourlyWage: 9700, probation: true, simpleLabor: true });
+  assert.equal(r.minimumHourly, 10700);
+  assert.equal(r.ok, false);
+});
+test('고시가 없는 연도는 오류', () => {
+  assert.throws(() => checkMinimumWage({ year: 2030, hourlyWage: 12000 }), /year/);
+});
+
+test('2년 근무·최근 3개월 임금 660만 원이면 퇴직금은 4,304,347원', () => {
+  // 2025-01-01 입사, 2027-01-01 퇴직(마지막 근무 다음 날): 재직 730일. 직전 3개월(10/1~12/31)은 92일.
+  // 6,600,000 / 92 = 71,739.13…원(1일 평균임금) × 30 × 730/365 = 4,304,347.8… → 원 미만 버림
+  const r = severancePay({ startDate: '2025-01-01', endDate: '2027-01-01', last3MonthsWages: 6600000, weeklyHours: 40 });
+  assert.equal(r.eligible, true);
+  assert.equal(r.serviceDays, 730);
+  assert.equal(r.periodDays, 92);
+  assert.equal(r.amount, 4304347);
+});
+test('1년이 안 되면 퇴직금 대상이 아니다', () => {
+  const r = severancePay({ startDate: '2026-03-01', endDate: '2026-12-01', last3MonthsWages: 3000000, weeklyHours: 20 });
+  assert.equal(r.eligible, false);
+  assert.equal(r.amount, 0);
+});
+test('주 15시간 미만이면 1년이 넘어도 대상이 아니다', () => {
+  const r = severancePay({ startDate: '2025-01-01', endDate: '2027-01-01', last3MonthsWages: 1500000, weeklyHours: 12 });
+  assert.equal(r.eligible, false);
+});
+test('퇴직일이 입사일보다 앞서면 오류', () => {
+  assert.throws(() => severancePay({ startDate: '2027-01-01', endDate: '2026-01-01', last3MonthsWages: 1, weeklyHours: 40 }), /endDate/);
+});
+
+test('안내문에는 주급·주휴수당·합계가 원 단위로 들어간다', () => {
+  // 주 20시간 × 10,700원 = 214,000원, 주휴 42,800원, 합계 256,800원
+  const t = payNotice({ name: '김알바', year: 2027, weeklyHours: 20, hourlyWage: 10700 });
+  assert.match(t, /김알바/);
+  assert.match(t, /214,000원/);
+  assert.match(t, /42,800원/);
+  assert.match(t, /256,800원/);
+  assert.equal(t, payNotice({ name: '김알바', year: 2027, weeklyHours: 20, hourlyWage: 10700 }));
+});
+test('안내문은 최저임금에 못 미치면 그 사실을 적는다', () => {
+  const t = payNotice({ name: '김알바', year: 2027, weeklyHours: 20, hourlyWage: 10500 });
+  assert.match(t, /최저임금.*10,700원/);
+  assert.match(t, /200원/);
+});

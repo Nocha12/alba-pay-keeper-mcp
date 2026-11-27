@@ -1,0 +1,109 @@
+// 알바 급여 지킴이 계산 모듈. 입력만으로 결과가 정해지는 순수 함수만 둔다.
+// 근거: 근로기준법 제18조·제55조(주휴), 최저임금법 제5조·시행령 제3조(수습 감액),
+//       근로자퇴직급여 보장법 제4조·제8조(퇴직금), 고용노동부 최저임금 고시.
+
+/** 연도별 시간급 최저임금(원). 고시가 나온 연도만 넣는다. */
+export const MINIMUM_WAGE = Object.freeze({ 2026: 10320, 2027: 10700 });
+
+const won = (n) => `${Math.round(n).toLocaleString('ko-KR')}원`;
+
+function num(value, name, { min = 0 } = {}) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min) {
+    throw new RangeError(`${name}: ${min} 이상의 숫자여야 합니다`);
+  }
+  return value;
+}
+
+function day(value, name) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+  const t = m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : NaN;
+  if (!m || new Date(t).getUTCDate() !== +m[3]) throw new RangeError(`${name}: YYYY-MM-DD 날짜여야 합니다`);
+  return { y: +m[1], mo: +m[2] - 1, d: +m[3], t };
+}
+
+/** 주휴로 유급 처리되는 시간. 주 15시간 미만은 0, 주 40시간 이상은 8시간. */
+function holidayHours(weeklyHours) {
+  if (weeklyHours < 15) return 0;
+  return (Math.min(weeklyHours, 40) / 40) * 8;
+}
+
+/** 주휴수당. 그 주 소정근로일을 모두 나왔다는 전제다. */
+export function weeklyHolidayPay({ weeklyHours, hourlyWage }) {
+  num(weeklyHours, 'weeklyHours');
+  num(hourlyWage, 'hourlyWage');
+  const paidHours = holidayHours(weeklyHours);
+  return {
+    eligible: paidHours > 0,
+    paidHours,
+    amount: Math.floor(paidHours * hourlyWage),
+    reason: paidHours > 0
+      ? '주 15시간 이상 일하고 정해진 근무일을 모두 나오면 받습니다.'
+      : '주 15시간 미만은 주휴수당 대상이 아닙니다.',
+  };
+}
+
+/** 최저임금 점검. hourlyWage(시급) 또는 monthlyWage+weeklyHours(월급) 가운데 하나를 준다. */
+export function checkMinimumWage({ year, hourlyWage, monthlyWage, weeklyHours, probation = false, simpleLabor = false }) {
+  const base = MINIMUM_WAGE[year];
+  if (!base) throw new RangeError(`year: ${Object.keys(MINIMUM_WAGE).join(', ')}년만 지원합니다`);
+  // 수습 감액은 1년 이상 계약의 첫 3개월에만, 단순노무 직종은 제외.
+  const reduced = probation && !simpleLabor;
+  const minimumHourly = reduced ? Math.floor(base * 0.9) : base;
+  const out = { year, minimumHourly, reduced };
+
+  if (monthlyWage !== undefined) {
+    num(monthlyWage, 'monthlyWage');
+    num(weeklyHours, 'weeklyHours', { min: 1 });
+    // 월 환산 시간 = (주 근로시간 + 주휴시간) × 365 ÷ 7 ÷ 12, 올림(주 40시간이면 209시간).
+    const monthlyHours = Math.ceil(((weeklyHours + holidayHours(weeklyHours)) * 365) / 7 / 12);
+    const minimumMonthly = minimumHourly * monthlyHours;
+    const shortPerMonth = Math.max(0, minimumMonthly - monthlyWage);
+    return { ...out, monthlyHours, minimumMonthly, ok: shortPerMonth === 0, shortPerMonth };
+  }
+  num(hourlyWage, 'hourlyWage');
+  const shortPerHour = Math.max(0, minimumHourly - hourlyWage);
+  return { ...out, ok: shortPerHour === 0, shortPerHour };
+}
+
+/**
+ * 퇴직금 = 1일 평균임금 × 30일 × 재직일수 ÷ 365.
+ * endDate는 퇴직일(마지막 근무일 다음 날), last3MonthsWages는 퇴직 전 3개월 임금 총액.
+ */
+export function severancePay({ startDate, endDate, last3MonthsWages, weeklyHours }) {
+  const s = day(startDate, 'startDate');
+  const e = day(endDate, 'endDate');
+  if (e.t <= s.t) throw new RangeError('endDate: 입사일보다 뒤여야 합니다');
+  num(last3MonthsWages, 'last3MonthsWages');
+  num(weeklyHours, 'weeklyHours');
+  const DAY = 86400000;
+  const serviceDays = Math.round((e.t - s.t) / DAY);
+  const periodDays = Math.round((e.t - Date.UTC(e.y, e.mo - 3, e.d)) / DAY);
+  const oneYear = e.t >= Date.UTC(s.y + 1, s.mo, s.d);
+  const eligible = oneYear && weeklyHours >= 15;
+  const amount = eligible ? Math.floor((last3MonthsWages * 30 * serviceDays) / (periodDays * 365)) : 0;
+  return {
+    eligible, serviceDays, periodDays, amount,
+    reason: eligible ? '1년 이상, 주 15시간 이상 일해 퇴직금 대상입니다.'
+      : !oneYear ? '재직 기간이 1년이 안 되어 퇴직금 대상이 아닙니다.'
+      : '주 15시간 미만이라 퇴직금 대상이 아닙니다.',
+  };
+}
+
+/** 직원에게 그대로 보낼 수 있는 주급 안내문. 같은 입력이면 같은 글이 나온다. */
+export function payNotice({ name, year, weeklyHours, hourlyWage }) {
+  const holiday = weeklyHolidayPay({ weeklyHours, hourlyWage });
+  const check = checkMinimumWage({ year, hourlyWage });
+  const basePay = Math.floor(weeklyHours * hourlyWage);
+  const lines = [
+    `${name} 님, 이번 주 급여 안내드립니다.`,
+    `- 근무: 주 ${weeklyHours}시간 × 시급 ${won(hourlyWage)} = ${won(basePay)}`,
+    holiday.eligible
+      ? `- 주휴수당: ${holiday.paidHours}시간분 ${won(holiday.amount)}`
+      : `- 주휴수당: 없음(주 15시간 미만)`,
+    `- 합계(세전): ${won(basePay + holiday.amount)}`,
+  ];
+  if (!check.ok) {
+    lines.push(`※ 확인 필요: ${year}년 최저임금은 시간당 ${won(check.minimumHourly)}입니다. 지금 시급은 ${won(check.shortPerHour)} 모자랍니다.`);
+  }
+  return lines.join('\n');
+}
