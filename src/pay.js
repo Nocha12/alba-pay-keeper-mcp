@@ -63,6 +63,9 @@ export function checkMinimumWage({ year, hourlyWage, monthlyWage, weeklyHours, p
   const minimumHourly = reduced ? Math.floor(base * 0.9) : base;
   const out = { year, minimumHourly, reduced };
 
+  if (monthlyWage !== undefined && hourlyWage !== undefined) {
+    throw new RangeError('hourlyWage, monthlyWage: 시급과 월급 가운데 하나만 주세요');
+  }
   if (monthlyWage !== undefined) {
     num(monthlyWage, 'monthlyWage');
     num(weeklyHours, 'weeklyHours', { min: 1 });
@@ -128,16 +131,17 @@ export function severancePay({ startDate, endDate, last3MonthsWages, weeklyHours
 }
 
 /** 직원에게 그대로 보낼 수 있는 주급 안내문. 같은 입력이면 같은 글이 나온다. */
-export function payNotice({ name, year, weeklyHours, hourlyWage }) {
-  const holiday = weeklyHolidayPay({ weeklyHours, hourlyWage });
+export function payNotice({ name, year, weeklyHours, hourlyWage, perfectAttendance = true }) {
+  if (typeof name !== 'string' || !name.trim()) throw new RangeError('name: 직원 이름이 필요합니다');
+  const holiday = weeklyHolidayPay({ weeklyHours, hourlyWage, perfectAttendance });
   const check = checkMinimumWage({ year, hourlyWage });
-  const basePay = Math.floor(weeklyHours * hourlyWage);
+  const basePay = ceilWon(weeklyHours * hourlyWage);
   const lines = [
-    `${name} 님, 이번 주 급여 안내드립니다.`,
+    `${name.trim()} 님, 이번 주 급여 안내드립니다.`,
     `- 근무: 주 ${weeklyHours}시간 × 시급 ${won(hourlyWage)} = ${won(basePay)}`,
-    holiday.eligible
-      ? `- 주휴수당: ${holiday.paidHours}시간분 ${won(holiday.amount)}`
-      : `- 주휴수당: 없음(주 15시간 미만)`,
+    holiday.eligible ? `- 주휴수당: ${holiday.paidHours}시간분 ${won(holiday.amount)}`
+      : weeklyHours < 15 ? '- 주휴수당: 없음(주 15시간 미만)'
+      : '- 주휴수당: 없음(결근이 있는 주)',
     `- 합계(세전): ${won(basePay + holiday.amount)}`,
   ];
   if (!check.ok) {
