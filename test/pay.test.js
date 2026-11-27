@@ -185,7 +185,8 @@ test('없는 날짜(2027-02-29)는 오류', () => {
 test('주 20시간 월급제의 2027년 최저 월급은 월 104.29시간분 1,115,903원(105시간으로 올리지 않는다)', () => {
   // 최저임금법 시행령 제5조: 월급 ÷ 월 환산 시간. (20 + 주휴 4) × 365 ÷ 7 ÷ 12 = 104.2857…시간
   // 문언대로면 104.2857… × 10,700 = 1,115,857.1…원이지만, 고용노동부 최저임금 모의계산기는 시간을
-  // 소수 둘째 자리(104.29)로 반올림해 1,115,903원부터 충족으로 본다. 두 기준을 모두 넘는 값을 최저 월급으로 쓴다.
+  // 소수 둘째 자리(104.29)로 반올림해 견준다. 2026년 실제 입력으로 확인한 그 규칙을 2027년 시급에 적용하면 1,115,903원부터 충족이다
+  // (2027년 값은 계산기에 직접 넣어 본 것이 아니다). 두 기준을 모두 넘는 값을 최저 월급으로 쓴다.
   const r = checkMinimumWage({ year: 2027, monthlyWage: 1100000, weeklyHours: 20 });
   assert.equal(r.monthlyHours, 104.29);
   assert.equal(r.minimumMonthly, 1115903);
@@ -319,4 +320,42 @@ test('퇴직금: 1일 평균임금은 소수 셋째 자리에서 올리고 퇴�
   assert.equal(b.amount, 2449673);
   assert.equal(severancePay({ startDate: '2025-01-10', endDate: '2026-03-31', last3MonthsWages: 6000000, weeklyHours: 40 }).amount, 2438356);
   assert.equal(severancePay({ startDate: '2024-06-03', endDate: '2026-01-15', last3MonthsWages: 5555555, weeklyHours: 40 }).amount, 2933293);
+});
+
+test('월급 점검: 주휴시간이 정수가 아니면(주 18시간·17.5시간) 계산기 값을 내지 않고 문언대로만 판단한다', () => {
+  // 모의계산기는 주휴시간을 정수로만 읽어(3.6 → 3) 941,700원부터 충족으로 본다(11/28 실제 입력). 같은 조건으로 견줄 수 없다.
+  const r = checkMinimumWage({ year: 2026, monthlyWage: 968605, weeklyHours: 18 });
+  assert.equal(r.calculatorMonthly, null);
+  assert.equal(r.minimumMonthly, 968606);
+  assert.equal(r.ok, false);
+  assert.equal(r.note, undefined);
+  assert.equal(checkMinimumWage({ year: 2026, monthlyWage: 968606, weeklyHours: 18 }).ok, true);
+  assert.equal(checkMinimumWage({ year: 2026, monthlyWage: 1000000, weeklyHours: 17.5 }).calculatorMonthly, null);
+});
+
+test('월급 점검: 수습 감액 기준은 "고시된" 금액이라고 하지 않는다', () => {
+  const r = checkMinimumWage({ year: 2026, monthlyWage: 1937199, weeklyHours: 40, probation: true });
+  assert.equal(r.minimumMonthly, 1941192);
+  assert.doesNotMatch(r.note, /고시된/);
+  assert.match(r.note, /209시간/);
+});
+
+test('퇴직금: 산정 기간·금액이 고용노동부 계산기 실제 입력 결과와 같다(윤년 5/31, 12/31, 3/1)', () => {
+  for (const [startDate, endDate, periodDays, amount] of [
+    ['2027-01-10', '2028-05-31', 91, 2747554],
+    ['2025-01-10', '2026-12-31', 92, 3859441],
+    ['2025-01-10', '2026-03-01', 90, 2273973],
+  ]) {
+    const r = severancePay({ startDate, endDate, last3MonthsWages: 6000000, weeklyHours: 40 });
+    assert.equal(r.periodDays, periodDays, endDate);
+    assert.equal(r.amount, amount, endDate);
+  }
+  assert.equal(severancePay({ startDate: '2027-01-10', endDate: '2028-05-29', last3MonthsWages: 6000000, weeklyHours: 40 }).periodDays, 90);
+});
+
+test('퇴직금: 90일 구간에서 나누어떨어지는 평균임금도 계산기와 같이 0.01원 올라간다(11/28 실제 입력)', () => {
+  // 1,474,866 ÷ 90 = 16,387.4인데 계산기는 16,387.41, 퇴직금 1,583,967원으로 보여 준다. 계산기와 같은 값을 낸다.
+  const r = severancePay({ startDate: '2023-01-10', endDate: '2026-03-31', last3MonthsWages: 1474866, weeklyHours: 40 });
+  assert.equal(r.averageDailyWage, 16387.41);
+  assert.equal(r.amount, 1583967);
 });

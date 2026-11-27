@@ -95,16 +95,24 @@ export function checkMinimumWage({ year, hourlyWage, monthlyWage, weeklyHours, p
     const monthlyHours = round2(exact);
     // 고용노동부 최저임금 모의계산기는 월 환산 시간을 소수 둘째 자리로 반올림한 뒤 월급 ÷ 시간을 시급과 견준다.
     // 그 계산기가 충족으로 보는 가장 작은 월급을 구해, 문언대로 계산한 값과 견주어 큰 쪽을 최저 월급으로 쓴다.
+    // 계산기는 시간을 정수로만 읽는다(주휴 3.6시간 → 3시간). 주 근로시간이나 주휴시간이 정수가 아니면
+    // 같은 조건으로 견줄 수 없으므로 계산기 값은 내지 않고(null) 문언대로만 판단한다.
+    const comparable = Number.isInteger(weeklyHours) && Number.isInteger(holidayHours(weeklyHours));
     const calculatorHours = Number(raw.toFixed(2));
-    let calculatorMonthly = Math.max(0, Math.ceil(minimumHourly * calculatorHours - 1e-6) - 1);
-    while (calculatorMonthly / calculatorHours < minimumHourly) calculatorMonthly += 1;
+    let calculatorMonthly = null;
+    if (comparable) {
+      calculatorMonthly = Math.max(0, Math.ceil(minimumHourly * calculatorHours - 1e-6) - 1);
+      while (calculatorMonthly / calculatorHours < minimumHourly) calculatorMonthly += 1;
+    }
     const lawMonthly = ceilWon(minimumHourly * exact);
-    const minimumMonthly = Math.max(lawMonthly, calculatorMonthly);
+    const minimumMonthly = comparable ? Math.max(lawMonthly, calculatorMonthly) : lawMonthly;
     const shortPerMonth = Math.max(0, minimumMonthly - monthlyWage);
-    const between = monthlyWage >= Math.min(lawMonthly, calculatorMonthly) && monthlyWage < minimumMonthly;
+    const between = comparable && monthlyWage >= Math.min(lawMonthly, calculatorMonthly) && monthlyWage < minimumMonthly;
+    // 수습 감액 기준은 고시된 금액이 아니라 고시 시급의 90%로 계산한 값이다.
+    const basis = !reduced ? '고시된 월 환산액(209시간)' : '209시간으로 계산한 월 환산액';
     const note = !between ? undefined
       : weeklyHours === 40
-        ? `고용노동부 최저임금 모의계산기(월 ${calculatorHours}시간)로는 ${won(calculatorMonthly)}부터 충족으로 나오지만, 고시된 월 환산액(209시간) ${won(minimumMonthly)}에는 못 미칩니다. ${won(minimumMonthly)} 이상으로 맞추세요.`
+        ? `고용노동부 최저임금 모의계산기(월 ${calculatorHours}시간)로는 ${won(calculatorMonthly)}부터 충족으로 나오지만, ${basis} ${won(minimumMonthly)}에는 못 미칩니다. ${won(minimumMonthly)} 이상으로 맞추세요.`
         : `고용노동부 최저임금 모의계산기(월 ${calculatorHours}시간)와 법령 문언대로 계산한 값이 원 단위에서 엇갈리는 구간입니다. 두 기준을 모두 넘는 ${won(minimumMonthly)} 이상으로 맞추세요.`;
     return { ...out, monthlyHours, minimumMonthly, calculatorMonthly, ok: shortPerMonth === 0, shortPerMonth, ...(note ? { note } : {}) };
   }
@@ -149,6 +157,7 @@ export function severancePay({ startDate, endDate, last3MonthsWages, weeklyHours
   const eligible = oneYear && weeklyHours >= 15;
 
   // 고용노동부 퇴직금 계산기와 같은 순서: 1일 평균임금을 소수 셋째 자리에서 올리고, 퇴직금은 원 단위로 반올림한다.
+  // 계산기와 같은 식(÷ 일수 × 100 뒤 올림)을 그대로 쓴다. 90일 구간에서 나누어떨어지는 값이 0.01원 더 올라가는 것도 계산기와 같다(실제 입력으로 확인).
   const average = Math.ceil((wageBase / periodDays) * 100) / 100;
   const ordinaryChecked = hourlyWage !== undefined;
   const dailyHoursAssumed = ordinaryChecked && dailyHours === undefined;
