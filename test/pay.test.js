@@ -96,3 +96,9 @@ test('안내문은 최저임금에 못 미치면 그 사실을 적는다', () =>
   assert.match(t, /최저임금.*10,700원/);
   assert.match(t, /200원/);
 });
+test('퇴직일이 5월 31일이면 직전 3개월은 2월 28일부터 92일이다(없는 날짜로 넘어가지 않는다)', () => {
+  // 2/28(1일) + 3월 31일 + 4월 30일 + 5/1~5/30(30일) = 92일
+  const r = severancePay({ startDate: '2024-05-31', endDate: '2026-05-31', last3MonthsWages: 6000000, weeklyHours: 40 });
+  assert.equal(r.periodDays, 92);
+  assert.equal(r.serviceDays, 730);
+});

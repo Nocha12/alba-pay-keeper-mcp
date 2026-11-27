@@ -77,7 +77,9 @@ export function severancePay({ startDate, endDate, last3MonthsWages, weeklyHours
   num(weeklyHours, 'weeklyHours');
   const DAY = 86400000;
   const serviceDays = Math.round((e.t - s.t) / DAY);
-  const periodDays = Math.round((e.t - Date.UTC(e.y, e.mo - 3, e.d)) / DAY);
+  // 석 달 전 같은 날이 없으면(예: 5/31 → 2/31) 그 달 말일로 당긴다.
+  const lastDay = new Date(Date.UTC(e.y, e.mo - 2, 0)).getUTCDate();
+  const periodDays = Math.round((e.t - Date.UTC(e.y, e.mo - 3, Math.min(e.d, lastDay))) / DAY);
   const oneYear = e.t >= Date.UTC(s.y + 1, s.mo, s.d);
   const eligible = oneYear && weeklyHours >= 15;
   const amount = eligible ? Math.floor((last3MonthsWages * 30 * serviceDays) / (periodDays * 365)) : 0;
