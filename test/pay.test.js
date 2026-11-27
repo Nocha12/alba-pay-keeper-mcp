@@ -182,15 +182,46 @@ test('퇴직금: 평균임금 산정 기간은 윤년 2월과 월말을 달력�
 test('없는 날짜(2027-02-29)는 오류', () => {
   assert.throws(() => severancePay({ startDate: '2025-01-01', endDate: '2027-02-29', last3MonthsWages: 1, weeklyHours: 40 }), /endDate/);
 });
-test('주 20시간 월급제의 2027년 최저 월급은 올리지 않은 월 104.29시간분 1,115,858원', () => {
+test('주 20시간 월급제의 2027년 최저 월급은 월 104.29시간분 1,115,903원(105시간으로 올리지 않는다)', () => {
   // 최저임금법 시행령 제5조: 월급 ÷ 월 환산 시간. (20 + 주휴 4) × 365 ÷ 7 ÷ 12 = 104.2857…시간
-  // 104.2857… × 10,700 = 1,115,857.14… → 1,115,858원. 209시간 올림은 주 40시간 고시 값에만 쓴다.
+  // 문언대로면 104.2857… × 10,700 = 1,115,857.1…원이지만, 고용노동부 최저임금 모의계산기는 시간을
+  // 소수 둘째 자리(104.29)로 반올림해 1,115,903원부터 충족으로 본다. 두 기준을 모두 넘는 값을 최저 월급으로 쓴다.
   const r = checkMinimumWage({ year: 2027, monthlyWage: 1100000, weeklyHours: 20 });
   assert.equal(r.monthlyHours, 104.29);
-  assert.equal(r.minimumMonthly, 1115858);
-  assert.equal(r.shortPerMonth, 15858);
-  // 1,120,000 ÷ 104.2857 ≈ 10,739.7원으로 10,700원 이상이다(리뷰 지적: 105시간으로 올리면 미달로 잘못 나온다)
+  assert.equal(r.minimumMonthly, 1115903);
+  assert.equal(r.shortPerMonth, 15903);
+  // 1,120,000 ÷ 104.29 ≈ 10,739.3원으로 10,700원 이상이다(리뷰 지적: 105시간으로 올리면 미달로 잘못 나온다)
   assert.equal(checkMinimumWage({ year: 2027, monthlyWage: 1120000, weeklyHours: 20 }).ok, true);
+});
+test('단시간 월급 점검은 고용노동부 최저임금 모의계산기와 같은 금액에서 갈린다(2026년, 11/28 실제 입력)', () => {
+  // [주 시간, 계산기가 위반으로 본 가장 큰 월급, 계산기가 충족으로 본 가장 작은 월급]
+  for (const [weeklyHours, fail, pass] of [[20, 1076272, 1076273], [25, 1345315, 1345316], [30, 1614357, 1614358], [35, 1883399, 1883400]]) {
+    assert.equal(checkMinimumWage({ year: 2026, monthlyWage: fail, weeklyHours }).ok, false, `주 ${weeklyHours}시간 ${fail}원`);
+    const r = checkMinimumWage({ year: 2026, monthlyWage: pass, weeklyHours });
+    assert.equal(r.ok, true, `주 ${weeklyHours}시간 ${pass}원`);
+    assert.equal(r.minimumMonthly, pass);
+    assert.equal(r.calculatorMonthly, pass);
+  }
+});
+test('계산기가 시간을 내려 잡는 구간은 문언대로 계산한 더 높은 값을 최저 월급으로 쓰고 그 사실을 적는다', () => {
+  // 주 15시간: (15 + 3) × 365 ÷ 84 = 78.2142…시간. 계산기는 78.21시간으로 807,128원부터 충족으로 본다.
+  // 문언대로면 78.2142… × 10,320 = 807,171.4…원 → 807,172원.
+  const low = checkMinimumWage({ year: 2026, monthlyWage: 807128, weeklyHours: 15 });
+  assert.equal(low.minimumMonthly, 807172);
+  assert.equal(low.calculatorMonthly, 807128);
+  assert.equal(low.ok, false);
+  assert.match(low.note, /모의계산기/);
+  assert.equal(checkMinimumWage({ year: 2026, monthlyWage: 807172, weeklyHours: 15 }).note, undefined);
+});
+test('주 40시간은 고시 월 환산액(209시간) 2,156,880원이 기준이고, 계산기(208.57시간)와 엇갈리는 구간을 알려 준다', () => {
+  // 계산기는 2,152,443원부터 충족으로 본다(11/28 실제 입력: 2,152,442원 위반, 2,152,443원 충족).
+  const r = checkMinimumWage({ year: 2026, monthlyWage: 2155000, weeklyHours: 40 });
+  assert.equal(r.ok, false);
+  assert.equal(r.minimumMonthly, 2156880);
+  assert.equal(r.calculatorMonthly, 2152443);
+  assert.equal(r.shortPerMonth, 1880);
+  assert.match(r.note, /209시간/);
+  assert.equal(checkMinimumWage({ year: 2026, monthlyWage: 2100000, weeklyHours: 40 }).note, undefined);
 });
 test('월급 점검: 주 40시간을 넘는 약속은 연장근로가 섞여 판단하지 않는다', () => {
   assert.throws(() => checkMinimumWage({ year: 2027, monthlyWage: 3000000, weeklyHours: 52 }), /40시간/);

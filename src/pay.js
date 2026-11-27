@@ -89,12 +89,24 @@ export function checkMinimumWage({ year, hourlyWage, monthlyWage, weeklyHours, p
       throw new RangeError('weeklyHours: 주 40시간을 넘는 약속은 연장근로수당이 섞여 있어 월급만으로 판단하지 않습니다. 40시간 이하 소정근로시간을 넣어 주세요');
     }
     // 월 환산 시간 = (주 근로시간 + 주휴시간) × 365 ÷ 7 ÷ 12 (최저임금법 시행령 제5조).
-    // 주 40시간은 고시 값 209시간을 쓰고, 단시간은 올리지 않는다(올리면 합법 월급을 미달로 판정한다).
-    const exact = weeklyHours === 40 ? 209 : ((weeklyHours + holidayHours(weeklyHours)) * 365) / 84;
+    // 주 40시간은 고시 값 209시간을 쓰고, 단시간은 정수 시간으로 올리지 않는다(올리면 합법 월급을 미달로 판정한다).
+    const raw = ((weeklyHours + holidayHours(weeklyHours)) * 365) / 84;
+    const exact = weeklyHours === 40 ? 209 : raw;
     const monthlyHours = round2(exact);
-    const minimumMonthly = ceilWon(minimumHourly * exact);
+    // 고용노동부 최저임금 모의계산기는 월 환산 시간을 소수 둘째 자리로 반올림한 뒤 월급 ÷ 시간을 시급과 견준다.
+    // 그 계산기가 충족으로 보는 가장 작은 월급을 구해, 문언대로 계산한 값과 견주어 큰 쪽을 최저 월급으로 쓴다.
+    const calculatorHours = Number(raw.toFixed(2));
+    let calculatorMonthly = Math.max(0, Math.ceil(minimumHourly * calculatorHours - 1e-6) - 1);
+    while (calculatorMonthly / calculatorHours < minimumHourly) calculatorMonthly += 1;
+    const lawMonthly = ceilWon(minimumHourly * exact);
+    const minimumMonthly = Math.max(lawMonthly, calculatorMonthly);
     const shortPerMonth = Math.max(0, minimumMonthly - monthlyWage);
-    return { ...out, monthlyHours, minimumMonthly, ok: shortPerMonth === 0, shortPerMonth };
+    const between = monthlyWage >= Math.min(lawMonthly, calculatorMonthly) && monthlyWage < minimumMonthly;
+    const note = !between ? undefined
+      : weeklyHours === 40
+        ? `고용노동부 최저임금 모의계산기(월 ${calculatorHours}시간)로는 ${won(calculatorMonthly)}부터 충족으로 나오지만, 고시된 월 환산액(209시간) ${won(minimumMonthly)}에는 못 미칩니다. ${won(minimumMonthly)} 이상으로 맞추세요.`
+        : `고용노동부 최저임금 모의계산기(월 ${calculatorHours}시간)와 법령 문언대로 계산한 값이 원 단위에서 엇갈리는 구간입니다. 두 기준을 모두 넘는 ${won(minimumMonthly)} 이상으로 맞추세요.`;
+    return { ...out, monthlyHours, minimumMonthly, calculatorMonthly, ok: shortPerMonth === 0, shortPerMonth, ...(note ? { note } : {}) };
   }
   money(hourlyWage, 'hourlyWage');
   const shortPerHour = Math.max(0, minimumHourly - hourlyWage);
