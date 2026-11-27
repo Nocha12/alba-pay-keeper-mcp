@@ -60,14 +60,14 @@ test('고시가 없는 연도는 오류', () => {
   assert.throws(() => checkMinimumWage({ year: 2030, hourlyWage: 12000 }), /year/);
 });
 
-test('2년 근무·최근 3개월 임금 660만 원이면 퇴직금은 4,304,347원', () => {
+test('2년 근무·최근 3개월 임금 660만 원이면 퇴직금은 4,304,348원', () => {
   // 2025-01-01 입사, 2027-01-01 퇴직(마지막 근무 다음 날): 재직 730일. 직전 3개월(10/1~12/31)은 92일.
-  // 6,600,000 / 92 = 71,739.13…원(1일 평균임금) × 30 × 730/365 = 4,304,347.8… → 원 미만 버림
+  // 6,600,000 / 92 = 71,739.13…원(1일 평균임금) × 30 × 730/365 = 4,304,347.8… → 원 미만 올림(덜 주지 않게)
   const r = severancePay({ startDate: '2025-01-01', endDate: '2027-01-01', last3MonthsWages: 6600000, weeklyHours: 40 });
   assert.equal(r.eligible, true);
   assert.equal(r.serviceDays, 730);
   assert.equal(r.periodDays, 92);
-  assert.equal(r.amount, 4304347);
+  assert.equal(r.amount, 4304348);
 });
 test('1년이 안 되면 퇴직금 대상이 아니다', () => {
   const r = severancePay({ startDate: '2026-03-01', endDate: '2026-12-01', last3MonthsWages: 3000000, weeklyHours: 20 });
@@ -117,4 +117,12 @@ test('그 주에 결근이 있으면(개근 아님) 주 15시간 이상이어도
   assert.equal(r.eligible, false);
   assert.equal(r.amount, 0);
   assert.match(r.reason, /결근/);
+});
+test('퇴직금: 연간 상여금과 연차수당은 3/12만큼 3개월 임금에 더한다(4,760,870원)', () => {
+  // 고용노동부 퇴직금 계산기와 같은 방식. 6,600,000 + 2,400,000×3/12 + 400,000×3/12 = 7,300,000
+  // 7,300,000 ÷ 92 = 79,347.826…원 × 30 × 730/365 = 4,760,869.56… → 원 미만 올림
+  const r = severancePay({ startDate: '2025-01-01', endDate: '2027-01-01', last3MonthsWages: 6600000,
+    weeklyHours: 40, annualBonus: 2400000, annualLeavePay: 400000 });
+  assert.equal(r.wageBase, 7300000);
+  assert.equal(r.amount, 4760870);
 });
