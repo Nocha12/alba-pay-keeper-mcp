@@ -37,3 +37,85 @@ test('stdio로 실제 실행해도 초기화와 호출이 된다', () => {
   assert.match(out[1].result.content[0].text, /256,800원/);
   assert.equal(out[2].error.code, -32700);
 });
+
+// ── 11/28 보완
+const call = (name, args, id = 9) => handle({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
+
+test('도구 결과는 구조화된 값(structuredContent)과 근거 조문을 함께 준다', () => {
+  const r = call('weekly_holiday_pay', { weeklyHours: 20, hourlyWage: 10700 }).result;
+  assert.equal(r.structuredContent.amount, 42800);
+  assert.match(r.structuredContent.basis, /근로기준법 제55조/);
+  assert.deepEqual(JSON.parse(r.content[0].text), r.structuredContent);
+});
+test('퇴직금 도구는 시급을 받으면 통상임금 하한을 적용한다(2,476,800원)', () => {
+  const r = call('severance_pay', { startDate: '2026-01-01', endDate: '2027-01-01', last3MonthsWages: 6470640,
+    weeklyHours: 40, hourlyWage: 10320, dailyHours: 8 }).result;
+  assert.equal(r.isError, false);
+  assert.equal(r.structuredContent.amount, 2476800);
+  assert.equal(r.structuredContent.appliedWage, 'ordinary');
+});
+test('스키마에 없는 입력이나 객체가 아닌 arguments는 계산하지 않고 isError로 답한다', () => {
+  const extra = call('weekly_holiday_pay', { weeklyHours: 20, hourlyWage: 10700, bonus: 1 }).result;
+  assert.equal(extra.isError, true);
+  assert.match(extra.content[0].text, /bonus/);
+  assert.equal(call('weekly_holiday_pay', [20, 10700]).result.isError, true);
+  assert.equal(call('weekly_holiday_pay', { weeklyHours: '20', hourlyWage: 10700 }).result.isError, true);
+});
+test('모든 도구 스키마는 정의하지 않은 입력을 막고, 주휴·안내문은 개근 여부를 받는다', () => {
+  const tools = handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).result.tools;
+  assert.ok(tools.every((t) => t.inputSchema.additionalProperties === false));
+  const props = (n) => Object.keys(tools.find((t) => t.name === n).inputSchema.properties);
+  assert.ok(props('weekly_holiday_pay').includes('perfectAttendance'));
+  assert.ok(props('pay_notice').includes('perfectAttendance'));
+  assert.deepEqual(props('severance_pay').slice(4), ['annualBonus', 'annualLeavePay', 'hourlyWage', 'dailyHours']);
+});
+test('초기화: 지원하는 프로토콜 버전은 그대로, 모르는 버전은 최신 지원 버전으로 답한다', () => {
+  const v = (p) => handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: p } }).result.protocolVersion;
+  assert.equal(v('2025-03-26'), '2025-03-26');
+  assert.equal(v('2099-01-01'), '2025-06-18');
+  assert.equal(v(undefined), '2025-06-18');
+});
+
+// ── HTTP 전송
+import { createHttpServer } from '../src/mcp-server.js';
+async function withServer(fn) {
+  const server = createHttpServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try { await fn(base); } finally { await new Promise((r) => server.close(r)); }
+}
+const post = (base, body, raw = false) => fetch(`${base}/mcp`, { method: 'POST',
+  headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+  body: raw ? body : JSON.stringify(body) });
+
+test('HTTP: POST /mcp 로 초기화·목록·호출이 되고 같은 요청은 같은 답을 준다', async () => {
+  await withServer(async (base) => {
+    const init = await (await post(base, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })).json();
+    assert.equal(init.result.serverInfo.name, 'alba-pay-keeper');
+    const list = await (await post(base, { jsonrpc: '2.0', id: 2, method: 'tools/list' })).json();
+    assert.equal(list.result.tools.length, 4);
+    const req = { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'check_minimum_wage', arguments: { year: 2027, monthlyWage: 2200000, weeklyHours: 40 } } };
+    const a = await (await post(base, req)).text();
+    const b = await (await post(base, req)).text();
+    assert.equal(a, b);
+    assert.equal(JSON.parse(a).result.structuredContent.shortPerMonth, 36300);
+  });
+});
+test('HTTP: 알림은 202, 깨진 JSON은 400, 묶음 요청은 400, 너무 큰 본문은 413', async () => {
+  await withServer(async (base) => {
+    assert.equal((await post(base, { jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
+    const bad = await post(base, 'not json', true);
+    assert.equal(bad.status, 400);
+    assert.equal((await bad.json()).error.code, -32700);
+    assert.equal((await post(base, [{ jsonrpc: '2.0', id: 1, method: 'ping' }])).status, 400);
+    const big = await post(base, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', params: { pad: 'x'.repeat(70000) } }), true).then((r) => r.status, () => 413);
+    assert.equal(big, 413);
+  });
+});
+test('HTTP: /mcp 는 POST만, 상태 확인은 /healthz, 그 밖은 404', async () => {
+  await withServer(async (base) => {
+    assert.equal((await fetch(`${base}/mcp`)).status, 405);
+    assert.equal((await (await fetch(`${base}/healthz`)).json()).ok, true);
+    assert.equal((await fetch(`${base}/x`)).status, 404);
+  });
+});
