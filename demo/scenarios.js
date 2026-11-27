@@ -1,0 +1,21 @@
+// 시연·심사용 시험 시나리오. 기대값은 손 계산이다(기획서 표와 같은 값). 코드로 다시 계산하지 않는다.
+export const SCENARIOS = [
+  { title: '① 주 20시간·시급 10,700원 직원의 주휴수당', tool: 'weekly_holiday_pay',
+    args: { weeklyHours: 20, hourlyWage: 10700 }, expect: { eligible: true, paidHours: 4, amount: 42800 } },
+  { title: '② 주 14시간 직원은 주휴수당 대상이 아니다', tool: 'weekly_holiday_pay',
+    args: { weeklyHours: 14, hourlyWage: 10700 }, expect: { eligible: false, amount: 0 } },
+  { title: '③ 결근이 있는 주는 주휴수당이 없다', tool: 'weekly_holiday_pay',
+    args: { weeklyHours: 20, hourlyWage: 10700, perfectAttendance: false }, expect: { eligible: false, amount: 0 } },
+  { title: '④ 월급 220만 원(주 40시간)은 2027년 최저임금에 월 36,300원 모자란다', tool: 'check_minimum_wage',
+    args: { year: 2027, monthlyWage: 2200000, weeklyHours: 40 }, expect: { ok: false, minimumMonthly: 2236300, shortPerMonth: 36300 } },
+  { title: '⑤ 시급 10,500원은 2026년엔 괜찮고 2027년엔 200원 모자란다', tool: 'check_minimum_wage',
+    args: { year: 2027, hourlyWage: 10500 }, expect: { ok: false, minimumHourly: 10700, shortPerHour: 200 } },
+  { title: '⑥ 최저임금 전일제 1년 근무자의 퇴직금(통상임금 하한 적용)', tool: 'severance_pay',
+    args: { startDate: '2026-01-01', endDate: '2027-01-01', last3MonthsWages: 6470640, weeklyHours: 40, hourlyWage: 10320, dailyHours: 8 },
+    expect: { eligible: true, appliedWage: 'ordinary', amount: 2476800 } },
+  { title: '⑦ 11개월 일한 직원은 퇴직금 대상이 아니다', tool: 'severance_pay',
+    args: { startDate: '2026-03-01', endDate: '2027-02-01', last3MonthsWages: 3000000, weeklyHours: 20 }, expect: { eligible: false, amount: 0 } },
+  { title: '⑧ 김알바 님 주급 안내문(합계 256,800원)', tool: 'pay_notice',
+    args: { name: '김알바', year: 2027, weeklyHours: 20, hourlyWage: 10700 },
+    expect: { notice: '김알바 님, 이번 주 급여 안내드립니다.\n- 근무: 주 20시간 × 시급 10,700원 = 214,000원\n- 주휴수당: 4시간분 42,800원\n- 합계(세전): 256,800원' } },
+];
