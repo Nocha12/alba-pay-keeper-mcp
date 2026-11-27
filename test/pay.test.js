@@ -96,13 +96,14 @@ test('안내문은 최저임금에 못 미치면 그 사실을 적는다', () =>
   assert.match(t, /최저임금.*10,700원/);
   assert.match(t, /200원/);
 });
-test('퇴직일이 5월 31일이면 직전 3개월은 2월 28일부터 92일이다(없는 날짜로 넘어가지 않는다)', () => {
-  // 2/28(1일) + 3월 31일 + 4월 30일 + 5/1~5/30(30일) = 92일
-  const r = severancePay({ startDate: '2024-05-31', endDate: '2026-05-31', last3MonthsWages: 6000000, weeklyHours: 40 });
-  assert.equal(r.periodDays, 92);
-  assert.equal(r.serviceDays, 730);
+test('퇴직일이 5월 31일이면 직전 3개월은 3월 1일부터 91일이다(고용노동부 퇴직금 계산기와 같다)', () => {
+  // 고용노동부 계산기(11/28 실제 입력): 3/1~3/31(31) + 4/1~4/30(30) + 5/1~5/30(30) = 91일, 퇴직금 2,742,135원.
+  // 2월 28일부터 92일로 잡으면 2,712,329원으로 29,806원 덜 준다.
+  const r = severancePay({ startDate: '2025-01-10', endDate: '2026-05-31', last3MonthsWages: 6000000, weeklyHours: 40 });
+  assert.equal(r.serviceDays, 506);
+  assert.equal(r.periodDays, 91);
+  assert.equal(r.amount, 2742135);
 });
-
 // ── 11/28 보완: 경계 사례. 기대값은 손 계산·법 조문·고용노동부 계산기 안내에서 가져온다.
 test('주 15시간 정각은 주휴수당 대상이다(3시간분 32,100원)', () => {
   // 15 ÷ 40 × 8 = 3시간, 3 × 10,700 = 32,100
@@ -135,7 +136,7 @@ test('퇴직금: 평균임금이 통상임금보다 낮으면 통상임금으로
   // 1일 통상임금 = 10,320원 × 8시간 = 82,560원 > 평균임금 → 82,560 × 30 × 365/365 = 2,476,800원
   const r = severancePay({ startDate: '2026-01-01', endDate: '2027-01-01', last3MonthsWages: 6470640,
     weeklyHours: 40, hourlyWage: 10320, dailyHours: 8 });
-  assert.equal(r.averageDailyWage, 70333.04);
+  assert.equal(r.averageDailyWage, 70333.05); // 소수 셋째 자리 올림(고용노동부 계산기 표시와 같다)
   assert.equal(r.ordinaryDailyWage, 82560);
   assert.equal(r.appliedWage, 'ordinary');
   assert.equal(r.amount, 2476800);
@@ -261,4 +262,30 @@ test('퇴직금: 1일 근무시간을 가정했으면 가정한 값과 안내를
   assert.equal(b.ordinaryDailyWage, 85600);
   assert.equal(b.dailyHoursAssumed, false);
   assert.equal(b.note, undefined);
+});
+
+// ── 11/28 고용노동부 계산기 대조(evidence/moel-compare.json). 기대값은 공개 계산기에 같은 값을 넣어 받은 결과다.
+test('퇴직금: 석 달 전이 2월이고 그 날짜가 없으면 3월 1일부터 센다(5/30, 평년 5/29)', () => {
+  const pay = (endDate) => severancePay({ startDate: endDate.startsWith('2028') ? '2027-01-10' : '2025-01-10', endDate, last3MonthsWages: 6000000, weeklyHours: 40 });
+  assert.equal(pay('2026-05-30').periodDays, 90); // 3/1~5/29
+  assert.equal(pay('2026-05-30').amount, 2767123);
+  assert.equal(pay('2026-05-29').periodDays, 89); // 평년: 3/1~5/28
+  assert.equal(pay('2026-05-29').amount, 2792674);
+  assert.equal(pay('2026-05-28').periodDays, 89); // 2/28~5/27
+  assert.equal(pay('2028-05-30').periodDays, 90); // 윤년에도 2/30은 없다: 3/1~5/29
+  assert.equal(pay('2028-05-30').amount, 2772603);
+  assert.equal(pay('2026-07-31').periodDays, 92); // 4/30~7/30: 2월이 아니면 말일로 당긴다
+  assert.equal(pay('2026-07-31').amount, 3039310);
+});
+test('퇴직금: 1일 평균임금은 소수 셋째 자리에서 올리고 퇴직금은 원 단위로 반올림한다(계산기와 원 단위까지 같다)', () => {
+  // 6,000,000 ÷ 90 = 66,666.666… → 66,666.67원. × 30 × 505 ÷ 365 = 2,767,123.3… → 2,767,123원
+  const a = severancePay({ startDate: '2027-01-10', endDate: '2028-05-29', last3MonthsWages: 6000000, weeklyHours: 40 });
+  assert.equal(a.averageDailyWage, 66666.67);
+  assert.equal(a.amount, 2767123);
+  // 6,000,000 ÷ 92 = 65,217.391… → 65,217.40원(올림)
+  const b = severancePay({ startDate: '2025-03-01', endDate: '2026-06-01', last3MonthsWages: 6000000, weeklyHours: 40 });
+  assert.equal(b.averageDailyWage, 65217.4);
+  assert.equal(b.amount, 2449673);
+  assert.equal(severancePay({ startDate: '2025-01-10', endDate: '2026-03-31', last3MonthsWages: 6000000, weeklyHours: 40 }).amount, 2438356);
+  assert.equal(severancePay({ startDate: '2024-06-03', endDate: '2026-01-15', last3MonthsWages: 5555555, weeklyHours: 40 }).amount, 2933293);
 });
