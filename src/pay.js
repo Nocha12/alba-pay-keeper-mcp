@@ -27,18 +27,28 @@ function holidayHours(weeklyHours) {
   return (Math.min(weeklyHours, 40) / 40) * 8;
 }
 
-/** 주휴수당. 그 주 소정근로일을 모두 나왔다는 전제다. */
-export function weeklyHolidayPay({ weeklyHours, hourlyWage }) {
+function bool(value, name) {
+  if (typeof value !== 'boolean') throw new RangeError(`${name}: true 또는 false여야 합니다`);
+  return value;
+}
+
+/**
+ * 주휴수당. weeklyHours는 약속한(소정) 주 근무시간이다.
+ * perfectAttendance는 그 주 정해진 근무일을 모두 나왔는지다(지각·조퇴는 결근이 아니다). 기본값 true.
+ */
+export function weeklyHolidayPay({ weeklyHours, hourlyWage, perfectAttendance = true }) {
   num(weeklyHours, 'weeklyHours');
   num(hourlyWage, 'hourlyWage');
-  const paidHours = holidayHours(weeklyHours);
+  bool(perfectAttendance, 'perfectAttendance');
+  const hours = holidayHours(weeklyHours);
+  const paidHours = perfectAttendance ? hours : 0;
   return {
     eligible: paidHours > 0,
     paidHours,
-    amount: Math.floor(paidHours * hourlyWage),
-    reason: paidHours > 0
-      ? '주 15시간 이상 일하고 정해진 근무일을 모두 나오면 받습니다.'
-      : '주 15시간 미만은 주휴수당 대상이 아닙니다.',
+    amount: Math.ceil(paidHours * hourlyWage),
+    reason: hours === 0 ? '주 15시간 미만은 주휴수당 대상이 아닙니다.'
+      : !perfectAttendance ? '그 주에 결근이 있어 주휴수당이 생기지 않습니다(지각·조퇴는 결근이 아닙니다).'
+      : '주 15시간 이상 일하고 정해진 근무일을 모두 나와 주휴수당을 받습니다.',
   };
 }
 

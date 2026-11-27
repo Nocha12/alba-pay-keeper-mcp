@@ -102,3 +102,19 @@ test('퇴직일이 5월 31일이면 직전 3개월은 2월 28일부터 92일이�
   assert.equal(r.periodDays, 92);
   assert.equal(r.serviceDays, 730);
 });
+
+// ── 11/28 보완: 경계 사례. 기대값은 손 계산·법 조문·고용노동부 계산기 안내에서 가져온다.
+test('주 15시간 정각은 주휴수당 대상이다(3시간분 32,100원)', () => {
+  // 15 ÷ 40 × 8 = 3시간, 3 × 10,700 = 32,100
+  const r = weeklyHolidayPay({ weeklyHours: 15, hourlyWage: 10700 });
+  assert.equal(r.eligible, true);
+  assert.equal(r.paidHours, 3);
+  assert.equal(r.amount, 32100);
+  assert.equal(weeklyHolidayPay({ weeklyHours: 14.9, hourlyWage: 10700 }).eligible, false);
+});
+test('그 주에 결근이 있으면(개근 아님) 주 15시간 이상이어도 주휴수당이 없다', () => {
+  const r = weeklyHolidayPay({ weeklyHours: 20, hourlyWage: 10700, perfectAttendance: false });
+  assert.equal(r.eligible, false);
+  assert.equal(r.amount, 0);
+  assert.match(r.reason, /결근/);
+});
