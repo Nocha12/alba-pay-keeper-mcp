@@ -4,7 +4,8 @@
 // 빌더 사양(12/4 공개)에 맞춰 전송만 바꾸면 되도록 handle()을 따로 뺐다.
 import { createInterface } from 'node:readline';
 import { createServer } from 'node:http';
-import { pathToFileURL } from 'node:url';
+import { readFileSync, realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { weeklyHolidayPay, checkMinimumWage, severancePay, payNotice } from './pay.js';
 
 const n = (description) => ({ type: 'number', description });
@@ -34,29 +35,32 @@ export const TOOLS = [
       annualBonus: n('퇴직 전 1년 동안 받은 상여금 총액(원). 없으면 생략'),
       annualLeavePay: n('퇴직 전 1년 안에 받은 연차수당(원). 없으면 생략'),
       hourlyWage: n('시급(원). 주면 1일 통상임금과 견줍니다'),
-      dailyHours: n('1일 근무시간(8 이하). 안 주면 주 근무시간 ÷ 5') },
+      dailyHours: n('1일 근무시간(8 이하). 안 주면 주 근무시간 ÷ 5로 가정하고 결과에 그 사실을 적습니다. 주 5일 근무가 아니면 꼭 넣으세요') },
       ['startDate', 'endDate', 'last3MonthsWages', 'weeklyHours']) },
   { name: 'pay_notice', fn: (args) => ({ notice: payNotice(args) }),
     basis: '근로기준법 제55조제1항(주휴), 최저임금법 제6조',
     description: '직원에게 보낼 주급 안내문을 만듭니다(근무·주휴수당·합계, 최저임금 미달 시 경고). notice 값을 그대로 전달하세요.',
     inputSchema: obj({ name: s('직원 이름'), year: n('적용 연도(2026 또는 2027)'), weeklyHours: n('약속한 주 근무시간'),
-      hourlyWage: n('시급(원)'), perfectAttendance: b(ATTEND) }, ['name', 'year', 'weeklyHours', 'hourlyWage']) },
+      hourlyWage: n('시급(원)'), perfectAttendance: b(ATTEND),
+      workedHours: n('그 주에 실제 일한 시간. 안 주면 약속한 시간을 다 일한 것으로 봅니다. 결근한 주에는 꼭 필요합니다') },
+      ['name', 'year', 'weeklyHours', 'hourlyWage']) },
 ];
 
 const DISCLAIMER = '참고용 계산입니다. 금액은 도구 결과를 그대로 쓰고 다시 계산하지 마세요. 개별 사정은 고용노동부 상담(1350)으로 확인하세요.';
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-const SERVER_INFO = { name: 'alba-pay-keeper', version: '0.2.0' };
+const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const SERVER_INFO = { name: 'alba-pay-keeper', version: PKG.version };
 
 /** 스키마에 없는 이름과 맞지 않는 형을 계산 전에 걸러 낸다. 문제없으면 null. */
 function checkArgs(tool, args) {
   if (args === null || typeof args !== 'object' || Array.isArray(args)) return 'arguments: 객체여야 합니다';
   const { properties, required } = tool.inputSchema;
   for (const key of Object.keys(args)) {
-    const spec = properties[key];
+    const spec = Object.hasOwn(properties, key) ? properties[key] : null;
     if (!spec) return `${key}: 이 도구에 없는 입력입니다(쓸 수 있는 입력: ${Object.keys(properties).join(', ')})`;
     if (typeof args[key] !== spec.type) return `${key}: ${spec.type} 형이어야 합니다`;
   }
-  const missing = required.filter((key) => !(key in args));
+  const missing = required.filter((key) => !Object.hasOwn(args, key));
   return missing.length ? `${missing.join(', ')}: 꼭 필요한 입력입니다` : null;
 }
 
@@ -77,8 +81,9 @@ export function handle(msg) {
   if (method === 'ping') return ok({});
   if (method === 'tools/list') return ok({ tools: TOOLS.map(({ fn, basis, ...t }) => t) });
   if (method === 'tools/call') {
+    if (typeof params.name !== 'string') return err(-32602, 'params.name: 도구 이름(문자열)이 필요합니다');
     const tool = TOOLS.find((t) => t.name === params.name);
-    if (!tool) return err(-32602, `Unknown tool: ${params.name}`);
+    if (!tool) return err(-32602, `Unknown tool: ${params.name.slice(0, 80)}`);
     const fail = (message) => ok({ content: [{ type: 'text', text: `입력을 확인해 주세요. ${message}` }], isError: true });
     const args = params.arguments ?? {};
     const problem = checkArgs(tool, args);
@@ -95,12 +100,29 @@ export function handle(msg) {
   return err(-32601, `Method not found: ${method}`);
 }
 
-const MAX_BODY = 64 * 1024;
+/** handle()이 뜻밖에 던져도 전송 계층이 죽지 않게 감싼다. */
+export function safeHandle(msg) {
+  try { return handle(msg); }
+  catch { return { jsonrpc: '2.0', id: null, error: { code: -32603, message: 'Internal error' } }; }
+}
 
-/** HTTP 전송(상태 없음). POST /mcp 에 JSON-RPC 메시지 하나를 받는다. GET /healthz 는 상태 확인용이다. */
+const MAX_BODY = 64 * 1024;
+const MAX_BATCH = 20;
+const rpcError = (code, message) => ({ jsonrpc: '2.0', id: null, error: { code, message } });
+
+/** 브라우저가 보낸 요청이면 출처를 본다. 로컬 출처와 ALLOWED_ORIGINS(쉼표 구분)만 받는다. 출처가 없으면(서버 간 호출) 받는다. */
+function originAllowed(origin) {
+  if (!origin) return true;
+  const extra = (process.env.ALLOWED_ORIGINS ?? '').split(',').map((v) => v.trim()).filter(Boolean);
+  if (extra.includes(origin)) return true;
+  try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname); } catch { return false; }
+}
+
+/** HTTP 전송(상태 없음). POST /mcp 에 JSON-RPC 메시지 하나(또는 묶음)를 받는다. GET /healthz 는 상태 확인용이다. */
 export function createHttpServer() {
   return createServer((req, res) => {
     const send = (status, body, headers = {}) => {
+      if (res.headersSent) return;
       const text = body === undefined ? '' : JSON.stringify(body);
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
       res.end(text);
@@ -109,39 +131,59 @@ export function createHttpServer() {
     if (path === '/healthz' && req.method === 'GET') return send(200, { ok: true, ...SERVER_INFO });
     if (path !== '/mcp') return send(404, { error: 'not found' });
     if (req.method !== 'POST') return send(405, { error: 'POST만 받습니다' }, { allow: 'POST' });
+    if (!originAllowed(req.headers.origin)) return send(403, rpcError(-32600, 'Origin not allowed'));
+    const version = req.headers['mcp-protocol-version'];
+    if (version !== undefined && !VERSIONS.includes(version)) return send(400, rpcError(-32600, 'Unsupported MCP-Protocol-Version'));
+    // 너무 큰 본문은 읽지 않고 413으로 답한다. 응답이 닿도록 남은 본문은 버리면서 받되, 끝없이 받지는 않는다.
     let size = 0;
+    let tooBig = Number(req.headers['content-length']) > MAX_BODY;
+    const reject = () => send(413, rpcError(-32600, 'Request too large'), { connection: 'close' });
+    if (tooBig) reject();
     const chunks = [];
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY) {
-        send(413, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request too large' } }, { connection: 'close' });
-        req.destroy();
-      } else chunks.push(chunk);
+      if (!tooBig && size > MAX_BODY) { tooBig = true; chunks.length = 0; reject(); }
+      if (tooBig) { if (size > 16 * MAX_BODY) req.destroy(); } else chunks.push(chunk);
     });
     req.on('end', () => {
-      if (res.writableEnded) return;
+      if (tooBig) return;
       let msg;
       try { msg = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
-      catch { return send(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
-      if (Array.isArray(msg)) return send(400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Batch not supported' } });
-      const out = handle(msg);
+      catch { return send(400, rpcError(-32700, 'Parse error')); }
+      if (Array.isArray(msg)) {
+        if (msg.length === 0 || msg.length > MAX_BATCH) return send(400, rpcError(-32600, `Batch must have 1 to ${MAX_BATCH} messages`));
+        const outs = msg.map(safeHandle).filter(Boolean);
+        return outs.length ? send(200, outs) : send(202);
+      }
+      const out = safeHandle(msg);
       return out ? send(200, out) : send(202);
     });
     req.on('error', () => {});
   });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+function isMain() {
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
+}
+
+if (isMain()) {
   if (process.argv.includes('--http')) {
     const port = Number(process.env.PORT ?? 8787);
     const host = process.env.HOST ?? '127.0.0.1';
-    createHttpServer().listen(port, host, () => process.stderr.write(`alba-pay-keeper MCP: http://${host}:${port}/mcp\n`));
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      process.stderr.write('PORT: 0~65535 사이 정수여야 합니다\n');
+      process.exit(2);
+    }
+    const server = createHttpServer();
+    server.on('error', (e) => { process.stderr.write(`서버를 띄우지 못했습니다: ${e.code ?? e.message}\n`); process.exit(1); });
+    server.listen(port, host, () => process.stderr.write(`alba-pay-keeper MCP: http://${host}:${port}/mcp\n`));
   } else {
     createInterface({ input: process.stdin }).on('line', (line) => {
       if (!line.trim()) return;
-      let res;
-      try { res = handle(JSON.parse(line)); }
-      catch { res = { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }; }
+      let msg;
+      try { msg = JSON.parse(line); }
+      catch { process.stdout.write(JSON.stringify(rpcError(-32700, 'Parse error')) + '\n'); return; }
+      const res = safeHandle(msg);
       if (res) process.stdout.write(JSON.stringify(res) + '\n');
     });
   }

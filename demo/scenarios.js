@@ -8,7 +8,7 @@ export const SCENARIOS = [
     args: { weeklyHours: 20, hourlyWage: 10700, perfectAttendance: false }, expect: { eligible: false, amount: 0 } },
   { title: '④ 월급 220만 원(주 40시간)은 2027년 최저임금에 월 36,300원 모자란다', tool: 'check_minimum_wage',
     args: { year: 2027, monthlyWage: 2200000, weeklyHours: 40 }, expect: { ok: false, minimumMonthly: 2236300, shortPerMonth: 36300 } },
-  { title: '⑤ 시급 10,500원은 2026년엔 괜찮고 2027년엔 200원 모자란다', tool: 'check_minimum_wage',
+  { title: '⑤ 시급 10,500원은 2027년 최저임금에 200원 모자란다', tool: 'check_minimum_wage',
     args: { year: 2027, hourlyWage: 10500 }, expect: { ok: false, minimumHourly: 10700, shortPerHour: 200 } },
   { title: '⑥ 최저임금 전일제 1년 근무자의 퇴직금(통상임금 하한 적용)', tool: 'severance_pay',
     args: { startDate: '2026-01-01', endDate: '2027-01-01', last3MonthsWages: 6470640, weeklyHours: 40, hourlyWage: 10320, dailyHours: 8 },

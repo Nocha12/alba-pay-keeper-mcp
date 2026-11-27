@@ -9,17 +9,31 @@ const won = (n) => `${Math.round(n).toLocaleString('ko-KR')}원`;
 /** 원 미만은 올린다. 사장님이 덜 주는 일이 없게 하려는 선택이다(부동소수 오차는 무시). */
 const ceilWon = (n) => Math.ceil(n - 1e-6) || 0; // -0 방지
 
-function num(value, name, { min = 0 } = {}) {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < min) {
-    throw new RangeError(`${name}: ${min} 이상의 숫자여야 합니다`);
+const MAX_WON = 1e10; // 100억 원. 이보다 큰 금액은 잘못 넣은 값으로 본다.
+const MAX_WEEK_HOURS = 168;
+const round2 = (n) => Math.round(n * 100) / 100;
+
+function num(value, name, { min = 0, max = Infinity } = {}) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+    throw new RangeError(`${name}: ${min} 이상${max === Infinity ? '' : ` ${max} 이하`}의 숫자여야 합니다`);
   }
   return value;
 }
+/** 금액(원). 원 단위 정수만 받는다. 소수 금액은 표시와 판정이 어긋나므로 받지 않는다. */
+function money(value, name) {
+  num(value, name, { max: MAX_WON });
+  if (!Number.isInteger(value)) throw new RangeError(`${name}: 원 단위 정수여야 합니다`);
+  return value;
+}
+const hours = (value, name, min = 0) => num(value, name, { min, max: MAX_WEEK_HOURS });
 
 function day(value, name) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
   const t = m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : NaN;
-  if (!m || new Date(t).getUTCDate() !== +m[3]) throw new RangeError(`${name}: YYYY-MM-DD 날짜여야 합니다`);
+  const d = new Date(t);
+  const valid = m && +m[1] >= 1950 && +m[1] <= 2100
+    && d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+  if (!valid) throw new RangeError(`${name}: YYYY-MM-DD 날짜여야 합니다(1950~2100년)`);
   return { y: +m[1], mo: +m[2] - 1, d: +m[3], t };
 }
 
@@ -39,16 +53,16 @@ function bool(value, name) {
  * perfectAttendance는 그 주 정해진 근무일을 모두 나왔는지다(지각·조퇴는 결근이 아니다). 기본값 true.
  */
 export function weeklyHolidayPay({ weeklyHours, hourlyWage, perfectAttendance = true }) {
-  num(weeklyHours, 'weeklyHours');
-  num(hourlyWage, 'hourlyWage');
+  hours(weeklyHours, 'weeklyHours');
+  money(hourlyWage, 'hourlyWage');
   bool(perfectAttendance, 'perfectAttendance');
-  const hours = holidayHours(weeklyHours);
-  const paidHours = perfectAttendance ? hours : 0;
+  const full = holidayHours(weeklyHours);
+  const paidHours = perfectAttendance ? full : 0;
   return {
     eligible: paidHours > 0,
-    paidHours,
+    paidHours: round2(paidHours), // 표시용. 금액은 반올림 전 시간으로 계산한다.
     amount: ceilWon(paidHours * hourlyWage),
-    reason: hours === 0 ? '주 15시간 미만은 주휴수당 대상이 아닙니다.'
+    reason: full === 0 ? '주 15시간 미만은 주휴수당 대상이 아닙니다.'
       : !perfectAttendance ? '그 주에 결근이 있어 주휴수당이 생기지 않습니다(지각·조퇴는 결근이 아닙니다).'
       : '주 15시간 이상 일하고 정해진 근무일을 모두 나와 주휴수당을 받습니다.',
   };
@@ -56,7 +70,9 @@ export function weeklyHolidayPay({ weeklyHours, hourlyWage, perfectAttendance = 
 
 /** 최저임금 점검. hourlyWage(시급) 또는 monthlyWage+weeklyHours(월급) 가운데 하나를 준다. */
 export function checkMinimumWage({ year, hourlyWage, monthlyWage, weeklyHours, probation = false, simpleLabor = false }) {
-  const base = MINIMUM_WAGE[year];
+  const base = Number.isInteger(year) && Object.hasOwn(MINIMUM_WAGE, year) ? MINIMUM_WAGE[year] : undefined;
+  bool(probation, 'probation');
+  bool(simpleLabor, 'simpleLabor');
   if (!base) throw new RangeError(`year: ${Object.keys(MINIMUM_WAGE).join(', ')}년만 지원합니다`);
   // 수습 감액은 1년 이상 계약의 첫 3개월에만, 단순노무 직종은 제외.
   const reduced = probation && !simpleLabor;
@@ -67,15 +83,20 @@ export function checkMinimumWage({ year, hourlyWage, monthlyWage, weeklyHours, p
     throw new RangeError('hourlyWage, monthlyWage: 시급과 월급 가운데 하나만 주세요');
   }
   if (monthlyWage !== undefined) {
-    num(monthlyWage, 'monthlyWage');
-    num(weeklyHours, 'weeklyHours', { min: 1 });
-    // 월 환산 시간 = (주 근로시간 + 주휴시간) × 365 ÷ 7 ÷ 12, 올림(주 40시간이면 209시간).
-    const monthlyHours = Math.ceil(((weeklyHours + holidayHours(weeklyHours)) * 365) / 7 / 12);
-    const minimumMonthly = minimumHourly * monthlyHours;
+    money(monthlyWage, 'monthlyWage');
+    hours(weeklyHours, 'weeklyHours', 1);
+    if (weeklyHours > 40) {
+      throw new RangeError('weeklyHours: 주 40시간을 넘는 약속은 연장근로수당이 섞여 있어 월급만으로 판단하지 않습니다. 40시간 이하 소정근로시간을 넣어 주세요');
+    }
+    // 월 환산 시간 = (주 근로시간 + 주휴시간) × 365 ÷ 7 ÷ 12 (최저임금법 시행령 제5조).
+    // 주 40시간은 고시 값 209시간을 쓰고, 단시간은 올리지 않는다(올리면 합법 월급을 미달로 판정한다).
+    const exact = weeklyHours === 40 ? 209 : ((weeklyHours + holidayHours(weeklyHours)) * 365) / 84;
+    const monthlyHours = round2(exact);
+    const minimumMonthly = ceilWon(minimumHourly * exact);
     const shortPerMonth = Math.max(0, minimumMonthly - monthlyWage);
     return { ...out, monthlyHours, minimumMonthly, ok: shortPerMonth === 0, shortPerMonth };
   }
-  num(hourlyWage, 'hourlyWage');
+  money(hourlyWage, 'hourlyWage');
   const shortPerHour = Math.max(0, minimumHourly - hourlyWage);
   return { ...out, ok: shortPerHour === 0, shortPerHour };
 }
@@ -92,13 +113,13 @@ export function severancePay({ startDate, endDate, last3MonthsWages, weeklyHours
   const s = day(startDate, 'startDate');
   const e = day(endDate, 'endDate');
   if (e.t <= s.t) throw new RangeError('endDate: 입사일보다 뒤여야 합니다');
-  num(last3MonthsWages, 'last3MonthsWages');
-  num(weeklyHours, 'weeklyHours');
-  num(annualBonus, 'annualBonus');
-  num(annualLeavePay, 'annualLeavePay');
-  if (hourlyWage !== undefined) num(hourlyWage, 'hourlyWage');
+  money(last3MonthsWages, 'last3MonthsWages');
+  hours(weeklyHours, 'weeklyHours');
+  money(annualBonus, 'annualBonus');
+  money(annualLeavePay, 'annualLeavePay');
+  if (hourlyWage !== undefined) money(hourlyWage, 'hourlyWage');
   if (dailyHours !== undefined) {
-    num(dailyHours, 'dailyHours');
+    num(dailyHours, 'dailyHours', { min: 0.1 });
     if (dailyHours > 8) throw new RangeError('dailyHours: 1일 근무시간은 8시간 이하여야 합니다');
     if (hourlyWage === undefined) throw new RangeError('hourlyWage: dailyHours를 주려면 시급도 필요합니다');
   }
@@ -113,7 +134,9 @@ export function severancePay({ startDate, endDate, last3MonthsWages, weeklyHours
 
   const average = wageBase / periodDays;
   const ordinaryChecked = hourlyWage !== undefined;
-  const ordinary = ordinaryChecked ? hourlyWage * (dailyHours ?? Math.min(weeklyHours, 40) / 5) : null;
+  const dailyHoursAssumed = ordinaryChecked && dailyHours === undefined;
+  const ordinaryHours = ordinaryChecked ? dailyHours ?? Math.min(weeklyHours, 40) / 5 : null;
+  const ordinary = ordinaryChecked ? hourlyWage * ordinaryHours : null;
   const useOrdinary = ordinaryChecked && ordinary > average;
   // 평균임금 쪽은 나눗셈을 마지막에 한 번만 해서 오차를 줄인다.
   const raw = useOrdinary ? (ordinary * 30 * serviceDays) / 365 : (wageBase * 30 * serviceDays) / (periodDays * 365);
@@ -121,24 +144,37 @@ export function severancePay({ startDate, endDate, last3MonthsWages, weeklyHours
     eligible, serviceDays, periodDays, wageBase,
     averageDailyWage: Math.round(average * 100) / 100,
     ordinaryDailyWage: ordinary === null ? null : Math.round(ordinary * 100) / 100,
+    ordinaryDailyHours: ordinaryHours === null ? null : round2(ordinaryHours),
+    dailyHoursAssumed,
     ordinaryWageChecked: ordinaryChecked,
     appliedWage: useOrdinary ? 'ordinary' : 'average',
     amount: eligible ? ceilWon(raw) : 0,
     reason: eligible ? '1년 이상, 주 15시간 이상 일해 퇴직금 대상입니다.'
       : !oneYear ? '재직 기간이 1년이 안 되어 퇴직금 대상이 아닙니다.'
       : '주 15시간 미만이라 퇴직금 대상이 아닙니다.',
+    ...(dailyHoursAssumed ? { note: `1일 근무시간을 주 근무시간 ÷ 5(${round2(ordinaryHours)}시간)로 가정했습니다. 하루 근무시간이 다르면(예: 주 2일 × 8시간) dailyHours를 넣어 다시 계산하세요. 통상임금이 더 커질 수 있습니다.` } : {}),
   };
 }
 
-/** 직원에게 그대로 보낼 수 있는 주급 안내문. 같은 입력이면 같은 글이 나온다. */
-export function payNotice({ name, year, weeklyHours, hourlyWage, perfectAttendance = true }) {
+/**
+ * 직원에게 그대로 보낼 수 있는 주급 안내문. 같은 입력이면 같은 글이 나온다.
+ * workedHours는 그 주에 실제 일한 시간이다. 안 주면 약속한 시간(weeklyHours)을 다 일한 것으로 본다.
+ * 결근한 주(perfectAttendance=false)에는 workedHours가 꼭 있어야 한다.
+ */
+export function payNotice({ name, year, weeklyHours, hourlyWage, perfectAttendance = true, workedHours }) {
   if (typeof name !== 'string' || !name.trim()) throw new RangeError('name: 직원 이름이 필요합니다');
+  const who = name.trim();
+  if (who.length > 30 || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(who)) {
+    throw new RangeError('name: 이름은 30자 이하이고 줄바꿈·제어문자가 없어야 합니다');
+  }
   const holiday = weeklyHolidayPay({ weeklyHours, hourlyWage, perfectAttendance });
   const check = checkMinimumWage({ year, hourlyWage });
-  const basePay = ceilWon(weeklyHours * hourlyWage);
+  if (workedHours !== undefined) hours(workedHours, 'workedHours');
+  else if (!perfectAttendance) throw new RangeError('workedHours: 결근한 주는 실제 일한 시간을 넣어 주세요');
+  const basePay = ceilWon((workedHours ?? weeklyHours) * hourlyWage);
   const lines = [
-    `${name.trim()} 님, 이번 주 급여 안내드립니다.`,
-    `- 근무: 주 ${weeklyHours}시간 × 시급 ${won(hourlyWage)} = ${won(basePay)}`,
+    `${who} 님, 이번 주 급여 안내드립니다.`,
+    `- 근무: ${workedHours === undefined ? `주 ${weeklyHours}` : workedHours}시간 × 시급 ${won(hourlyWage)} = ${won(basePay)}`,
     holiday.eligible ? `- 주휴수당: ${holiday.paidHours}시간분 ${won(holiday.amount)}`
       : weeklyHours < 15 ? '- 주휴수당: 없음(주 15시간 미만)'
       : '- 주휴수당: 없음(결근이 있는 주)',

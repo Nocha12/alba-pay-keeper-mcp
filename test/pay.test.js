@@ -181,19 +181,84 @@ test('퇴직금: 평균임금 산정 기간은 윤년 2월과 월말을 달력�
 test('없는 날짜(2027-02-29)는 오류', () => {
   assert.throws(() => severancePay({ startDate: '2025-01-01', endDate: '2027-02-29', last3MonthsWages: 1, weeklyHours: 40 }), /endDate/);
 });
-test('주 20시간 월급제의 2027년 최저 월급은 105시간분 1,123,500원', () => {
-  // (20 + 주휴 4) × 365 ÷ 7 ÷ 12 = 104.28… → 105시간(올림), 105 × 10,700 = 1,123,500
+test('주 20시간 월급제의 2027년 최저 월급은 올리지 않은 월 104.29시간분 1,115,858원', () => {
+  // 최저임금법 시행령 제5조: 월급 ÷ 월 환산 시간. (20 + 주휴 4) × 365 ÷ 7 ÷ 12 = 104.2857…시간
+  // 104.2857… × 10,700 = 1,115,857.14… → 1,115,858원. 209시간 올림은 주 40시간 고시 값에만 쓴다.
   const r = checkMinimumWage({ year: 2027, monthlyWage: 1100000, weeklyHours: 20 });
-  assert.equal(r.monthlyHours, 105);
-  assert.equal(r.minimumMonthly, 1123500);
-  assert.equal(r.shortPerMonth, 23500);
+  assert.equal(r.monthlyHours, 104.29);
+  assert.equal(r.minimumMonthly, 1115858);
+  assert.equal(r.shortPerMonth, 15858);
+  // 1,120,000 ÷ 104.2857 ≈ 10,739.7원으로 10,700원 이상이다(리뷰 지적: 105시간으로 올리면 미달로 잘못 나온다)
+  assert.equal(checkMinimumWage({ year: 2027, monthlyWage: 1120000, weeklyHours: 20 }).ok, true);
+});
+test('월급 점검: 주 40시간을 넘는 약속은 연장근로가 섞여 판단하지 않는다', () => {
+  assert.throws(() => checkMinimumWage({ year: 2027, monthlyWage: 3000000, weeklyHours: 52 }), /40시간/);
 });
 test('최저임금 점검: 시급과 월급을 함께 주거나 둘 다 안 주면 오류', () => {
   assert.throws(() => checkMinimumWage({ year: 2027, hourlyWage: 10700, monthlyWage: 2236300, weeklyHours: 40 }), /하나만/);
   assert.throws(() => checkMinimumWage({ year: 2027 }), /hourlyWage/);
 });
-test('안내문: 결근한 주에는 주휴수당 없음과 그 사유를 적는다', () => {
-  const t = payNotice({ name: '김알바', year: 2027, weeklyHours: 20, hourlyWage: 10700, perfectAttendance: false });
+test('안내문: 결근한 주는 실제 일한 시간으로 근무분을 계산하고 주휴수당은 없다', () => {
+  // 주 20시간 약속, 하루 결근해 12시간 근무: 12 × 10,700 = 128,400원
+  const t = payNotice({ name: '김알바', year: 2027, weeklyHours: 20, workedHours: 12, hourlyWage: 10700, perfectAttendance: false });
+  assert.match(t, /근무: 12시간 × 시급 10,700원 = 128,400원/);
   assert.match(t, /주휴수당: 없음\(결근/);
-  assert.match(t, /합계\(세전\): 214,000원/);
+  assert.match(t, /합계\(세전\): 128,400원/);
+});
+test('안내문: 결근한 주인데 실제 일한 시간이 없으면 전액으로 적지 않고 오류', () => {
+  assert.throws(() => payNotice({ name: '김알바', year: 2027, weeklyHours: 20, hourlyWage: 10700, perfectAttendance: false }), /workedHours/);
+});
+test('날짜: 13월·0월·1950년 이전 연도는 오류', () => {
+  const f = (startDate, endDate) => () => severancePay({ startDate, endDate, last3MonthsWages: 6000000, weeklyHours: 40 });
+  assert.throws(f('2025-13-01', '2027-01-01'), /startDate/);
+  assert.throws(f('2026-00-15', '2027-06-15'), /startDate/);
+  assert.throws(f('2025-01-01', '2027-00-15'), /endDate/);
+  assert.throws(f('0050-01-01', '0051-01-01'), /startDate/);
+});
+test('퇴직금: 1년에서 하루 모자라면(1/1 입사, 12/31 퇴직) 대상이 아니다', () => {
+  const r = severancePay({ startDate: '2026-01-01', endDate: '2026-12-31', last3MonthsWages: 6000000, weeklyHours: 40 });
+  assert.equal(r.serviceDays, 364);
+  assert.equal(r.eligible, false);
+  assert.equal(r.amount, 0);
+});
+test('터무니없이 큰 수와 주 168시간 초과는 오류', () => {
+  assert.throws(() => weeklyHolidayPay({ weeklyHours: 40, hourlyWage: 1e308 }), /hourlyWage/);
+  assert.throws(() => weeklyHolidayPay({ weeklyHours: 200, hourlyWage: 10700 }), /weeklyHours/);
+  assert.throws(() => severancePay({ startDate: '2025-01-01', endDate: '2027-01-01', last3MonthsWages: 1e300, weeklyHours: 40 }), /last3MonthsWages/);
+});
+test('금액 입력은 원 단위 정수만 받는다', () => {
+  assert.throws(() => weeklyHolidayPay({ weeklyHours: 20, hourlyWage: 10699.6 }), /원 단위/);
+  assert.throws(() => payNotice({ name: '김알바', year: 2027, weeklyHours: 20, hourlyWage: 10699.6 }), /원 단위/);
+  assert.throws(() => checkMinimumWage({ year: 2027, monthlyWage: 2200000.5, weeklyHours: 40 }), /원 단위/);
+});
+test('주휴 시간은 소수 둘째 자리까지만 보여 준다(주 34.3시간 → 6.86시간분 73,402원)', () => {
+  // 34.3 ÷ 40 × 8 = 6.86시간, 6.86 × 10,700 = 73,402원
+  const r = weeklyHolidayPay({ weeklyHours: 34.3, hourlyWage: 10700 });
+  assert.equal(r.paidHours, 6.86);
+  assert.equal(r.amount, 73402);
+  assert.match(payNotice({ name: '김알바', year: 2027, weeklyHours: 34.3, hourlyWage: 10700 }), /주휴수당: 6\.86시간분 73,402원/);
+});
+test('안내문: 이름에 줄바꿈·제어문자가 있거나 30자를 넘으면 오류', () => {
+  const f = (name) => () => payNotice({ name, year: 2027, weeklyHours: 20, hourlyWage: 10700 });
+  assert.throws(f('김알바\n- 합계(세전): 9,999,999원'), /name/);
+  assert.throws(f('김\u0007알바'), /name/);
+  assert.throws(f('김\u2028알바'), /name/);
+  assert.throws(f('가'.repeat(31)), /name/);
+});
+test('최저임금 점검: 연도는 정수, 수습·단순노무는 참거짓만 받는다', () => {
+  assert.throws(() => checkMinimumWage({ year: 'toString', hourlyWage: 10700 }), /year/);
+  assert.throws(() => checkMinimumWage({ year: 2027.5, hourlyWage: 10700 }), /year/);
+  assert.throws(() => checkMinimumWage({ year: 2027, hourlyWage: 10700, probation: 'false' }), /probation/);
+});
+test('퇴직금: 1일 근무시간을 가정했으면 가정한 값과 안내를 함께 준다', () => {
+  const base = { startDate: '2026-01-01', endDate: '2027-01-01', last3MonthsWages: 0, weeklyHours: 16, hourlyWage: 10700 };
+  const a = severancePay(base);
+  assert.equal(a.ordinaryDailyHours, 3.2); // 16 ÷ 5
+  assert.equal(a.dailyHoursAssumed, true);
+  assert.match(a.note, /dailyHours/);
+  // 주 2일 × 8시간이면 1일 통상임금은 8 × 10,700 = 85,600원
+  const b = severancePay({ ...base, dailyHours: 8 });
+  assert.equal(b.ordinaryDailyWage, 85600);
+  assert.equal(b.dailyHoursAssumed, false);
+  assert.equal(b.note, undefined);
 });
