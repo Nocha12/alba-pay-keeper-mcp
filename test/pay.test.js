@@ -126,3 +126,17 @@ test('퇴직금: 연간 상여금과 연차수당은 3/12만큼 3개월 임금�
   assert.equal(r.wageBase, 7300000);
   assert.equal(r.amount, 4760870);
 });
+test('주휴수당 원 미만은 올린다(주 16시간·시급 10,321원 → 33,028원)', () => {
+  // 16 ÷ 40 × 8 = 3.2시간, 3.2 × 10,321 = 33,027.2
+  assert.equal(weeklyHolidayPay({ weeklyHours: 16, hourlyWage: 10321 }).amount, 33028);
+});
+test('퇴직금: 평균임금이 통상임금보다 낮으면 통상임금으로 계산한다(최저임금 전일제 1년 → 2,476,800원)', () => {
+  // 2026년 최저임금 월급 2,156,880원 × 3 = 6,470,640원 ÷ 92일 = 70,333.04원(1일 평균임금)
+  // 1일 통상임금 = 10,320원 × 8시간 = 82,560원 > 평균임금 → 82,560 × 30 × 365/365 = 2,476,800원
+  const r = severancePay({ startDate: '2026-01-01', endDate: '2027-01-01', last3MonthsWages: 6470640,
+    weeklyHours: 40, hourlyWage: 10320, dailyHours: 8 });
+  assert.equal(r.averageDailyWage, 70333.04);
+  assert.equal(r.ordinaryDailyWage, 82560);
+  assert.equal(r.appliedWage, 'ordinary');
+  assert.equal(r.amount, 2476800);
+});

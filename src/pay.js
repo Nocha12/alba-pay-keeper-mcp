@@ -82,8 +82,10 @@ export function checkMinimumWage({ year, hourlyWage, monthlyWage, weeklyHours, p
  * endDate는 퇴직일(마지막 근무일 다음 날), last3MonthsWages는 퇴직 전 3개월 임금 총액(세전).
  * annualBonus는 퇴직 전 1년 동안 받은 상여금 총액, annualLeavePay는 퇴직 전 1년 안에 받은
  * 연차수당(전년도에 못 쓴 연차분)이다. 둘 다 3/12만큼 더한다(고용노동부 퇴직금 계산기와 같은 방식).
+ * hourlyWage(시급)를 주면 1일 통상임금(시급 × 1일 근무시간)과 견주어, 평균임금이 더 낮을 때
+ * 통상임금으로 계산한다(근로기준법 제2조제2항). dailyHours를 안 주면 주 근무시간 ÷ 5(최대 8)로 본다.
  */
-export function severancePay({ startDate, endDate, last3MonthsWages, weeklyHours, annualBonus = 0, annualLeavePay = 0 }) {
+export function severancePay({ startDate, endDate, last3MonthsWages, weeklyHours, annualBonus = 0, annualLeavePay = 0, hourlyWage, dailyHours }) {
   const s = day(startDate, 'startDate');
   const e = day(endDate, 'endDate');
   if (e.t <= s.t) throw new RangeError('endDate: 입사일보다 뒤여야 합니다');
@@ -91,6 +93,12 @@ export function severancePay({ startDate, endDate, last3MonthsWages, weeklyHours
   num(weeklyHours, 'weeklyHours');
   num(annualBonus, 'annualBonus');
   num(annualLeavePay, 'annualLeavePay');
+  if (hourlyWage !== undefined) num(hourlyWage, 'hourlyWage');
+  if (dailyHours !== undefined) {
+    num(dailyHours, 'dailyHours');
+    if (dailyHours > 8) throw new RangeError('dailyHours: 1일 근무시간은 8시간 이하여야 합니다');
+    if (hourlyWage === undefined) throw new RangeError('hourlyWage: dailyHours를 주려면 시급도 필요합니다');
+  }
   const wageBase = last3MonthsWages + ((annualBonus + annualLeavePay) * 3) / 12;
   const DAY = 86400000;
   const serviceDays = Math.round((e.t - s.t) / DAY);
@@ -99,9 +107,20 @@ export function severancePay({ startDate, endDate, last3MonthsWages, weeklyHours
   const periodDays = Math.round((e.t - Date.UTC(e.y, e.mo - 3, Math.min(e.d, lastDay))) / DAY);
   const oneYear = e.t >= Date.UTC(s.y + 1, s.mo, s.d);
   const eligible = oneYear && weeklyHours >= 15;
-  const amount = eligible ? ceilWon((wageBase * 30 * serviceDays) / (periodDays * 365)) : 0;
+
+  const average = wageBase / periodDays;
+  const ordinaryChecked = hourlyWage !== undefined;
+  const ordinary = ordinaryChecked ? hourlyWage * (dailyHours ?? Math.min(weeklyHours, 40) / 5) : null;
+  const useOrdinary = ordinaryChecked && ordinary > average;
+  // 평균임금 쪽은 나눗셈을 마지막에 한 번만 해서 오차를 줄인다.
+  const raw = useOrdinary ? (ordinary * 30 * serviceDays) / 365 : (wageBase * 30 * serviceDays) / (periodDays * 365);
   return {
-    eligible, serviceDays, periodDays, wageBase, amount,
+    eligible, serviceDays, periodDays, wageBase,
+    averageDailyWage: Math.round(average * 100) / 100,
+    ordinaryDailyWage: ordinary === null ? null : Math.round(ordinary * 100) / 100,
+    ordinaryWageChecked: ordinaryChecked,
+    appliedWage: useOrdinary ? 'ordinary' : 'average',
+    amount: eligible ? ceilWon(raw) : 0,
     reason: eligible ? '1년 이상, 주 15시간 이상 일해 퇴직금 대상입니다.'
       : !oneYear ? '재직 기간이 1년이 안 되어 퇴직금 대상이 아닙니다.'
       : '주 15시간 미만이라 퇴직금 대상이 아닙니다.',
