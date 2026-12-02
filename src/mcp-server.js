@@ -18,18 +18,21 @@ const ATTEND = '그 주 정해진 근무일을 모두 나왔는지(지각·조�
 export const TOOLS = [
   { name: 'weekly_holiday_pay', fn: weeklyHolidayPay,
     basis: '근로기준법 제55조제1항·제18조제3항, 같은 법 시행령 제30조(주 15시간 이상, 그 주 개근)',
-    description: '주휴수당을 계산합니다. 주 15시간 이상 일하기로 하고 그 주 근무일을 모두 나온 직원이 대상입니다. 5인 미만 사업장에도 적용됩니다.',
+    title: '주휴수당 계산',
+    description: 'Calculates the Korean weekly holiday allowance with Alba Pay Keeper(알바 급여 지킴이). 주휴수당을 계산합니다. 주 15시간 이상 일하기로 하고 그 주 근무일을 모두 나온 직원이 대상입니다. 5인 미만 사업장에도 적용됩니다.',
     inputSchema: obj({ weeklyHours: n('약속한 주 근무시간(시간)'), hourlyWage: n('시급(원)'), perfectAttendance: b(ATTEND) },
       ['weeklyHours', 'hourlyWage']) },
   { name: 'check_minimum_wage', fn: checkMinimumWage,
     basis: '최저임금법 제5조·제6조, 같은 법 시행령 제3조(수습 감액), 최저임금위원회 연도별 결정 현황(2026년 10,320원, 2027년 10,700원)',
-    description: '시급 또는 월급이 그 해 최저임금 이상인지 확인합니다. 시급이면 hourlyWage만, 월급이면 monthlyWage와 weeklyHours를 줍니다(둘 중 하나만).',
+    title: '최저임금 확인',
+    description: 'Checks an hourly or monthly wage against the Korean minimum wage with Alba Pay Keeper(알바 급여 지킴이). 시급 또는 월급이 그 해 최저임금 이상인지 확인합니다. 시급이면 hourlyWage만, 월급이면 monthlyWage와 weeklyHours를 줍니다(둘 중 하나만).',
     inputSchema: obj({ year: n('적용 연도(2026 또는 2027)'), hourlyWage: n('시급(원)'), monthlyWage: n('월급(원, 세전)'),
       weeklyHours: n('약속한 주 근무시간(월급일 때 필요)'), probation: b('1년 이상 계약의 수습 3개월 이내인지'),
       simpleLabor: b('단순노무 직종인지(수습이어도 감액 불가)') }, ['year']) },
   { name: 'severance_pay', fn: severancePay,
     basis: '근로자퇴직급여 보장법 제4조·제8조, 근로기준법 제2조제1항제6호·제2항(평균임금이 통상임금보다 적으면 통상임금)',
-    description: '퇴직금을 계산합니다. 1년 이상, 주 15시간 이상 일한 직원이 대상입니다. 시급(hourlyWage)을 함께 주면 통상임금 하한까지 확인합니다.',
+    title: '퇴직금 계산',
+    description: 'Calculates Korean statutory severance pay with Alba Pay Keeper(알바 급여 지킴이). 퇴직금을 계산합니다. 1년 이상, 주 15시간 이상 일한 직원이 대상입니다. 시급(hourlyWage)을 함께 주면 통상임금 하한까지 확인합니다.',
     inputSchema: obj({ startDate: s('입사일 YYYY-MM-DD'), endDate: s('퇴직일(마지막 근무일 다음 날) YYYY-MM-DD'),
       last3MonthsWages: n('퇴직 전 3개월 임금 총액(원, 세전. 주휴수당 포함)'), weeklyHours: n('약속한 주 근무시간'),
       annualBonus: n('퇴직 전 1년 동안 받은 상여금 총액(원). 없으면 생략'),
@@ -39,7 +42,8 @@ export const TOOLS = [
       ['startDate', 'endDate', 'last3MonthsWages', 'weeklyHours']) },
   { name: 'pay_notice', fn: (args) => ({ notice: payNotice(args) }),
     basis: '근로기준법 제55조제1항(주휴), 최저임금법 제6조',
-    description: '직원에게 보낼 주급 안내문을 만듭니다(근무·주휴수당·합계, 최저임금 미달 시 경고). notice 값을 그대로 전달하세요.',
+    title: '주급 안내문',
+    description: 'Writes a weekly pay notice for a part-time worker with Alba Pay Keeper(알바 급여 지킴이). 직원에게 보낼 주급 안내문을 만듭니다(근무·주휴수당·합계, 최저임금 미달 시 경고). notice 값을 그대로 전달하세요.',
     inputSchema: obj({ name: s('직원 이름'), year: n('적용 연도(2026 또는 2027)'), weeklyHours: n('약속한 주 근무시간'),
       hourlyWage: n('시급(원)'), perfectAttendance: b(ATTEND),
       workedHours: n('그 주에 실제 일한 시간. 안 주면 약속한 시간을 다 일한 것으로 봅니다. 결근한 주에는 꼭 필요합니다') },
@@ -47,7 +51,40 @@ export const TOOLS = [
 ];
 
 const DISCLAIMER = '참고용 계산입니다. 금액은 도구 결과를 그대로 쓰고 다시 계산하지 마세요. 개별 사정은 고용노동부 상담(1350)으로 확인하세요.';
-const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
+const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+// 모든 도구는 계산만 한다: 바깥을 바꾸지 않고, 같은 입력이면 같은 결과, 외부 접속 없음.
+const HINTS = Object.freeze({ readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true });
+
+const won = (v) => `${Number(v).toLocaleString('en-US')}원`;
+/** 도구 결과를 사람이 읽는 짧은 글로 정리한다. 숫자는 structuredContent와 같은 값만 쓴다. */
+export function summarize(name, r) {
+  const lines = [];
+  if (name === 'weekly_holiday_pay') {
+    lines.push(r.eligible ? `주휴수당: ${won(r.amount)} (${r.paidHours}시간분)` : '주휴수당: 대상 아님 (0원)', `- 판단: ${r.reason}`);
+  } else if (name === 'check_minimum_wage') {
+    if (r.minimumMonthly !== undefined) {
+      lines.push(r.ok ? `최저임금 충족 (${r.year}년)` : `최저임금 미달 (${r.year}년): 월 ${won(r.shortPerMonth)} 모자람`,
+        `- ${r.year}년 최저 월급: ${won(r.minimumMonthly)} (월 ${r.monthlyHours}시간 기준)`);
+    } else {
+      lines.push(r.ok ? `최저임금 충족 (${r.year}년)` : `최저임금 미달 (${r.year}년): 시간당 ${won(r.shortPerHour)} 모자람`);
+    }
+    lines.push(`- ${r.year}년 최저 시급: ${won(r.minimumHourly)}${r.reduced ? ' (수습 감액 적용)' : ''}`);
+  } else if (name === 'severance_pay') {
+    lines.push(r.eligible ? `퇴직금: ${won(r.amount)}` : '퇴직금: 대상 아님 (0원)', `- 판단: ${r.reason}`);
+    if (r.eligible) {
+      lines.push(`- 재직일수: ${r.serviceDays}일`, `- 1일 평균임금: ${won(r.averageDailyWage)}`);
+      if (typeof r.ordinaryDailyWage === 'number') lines.push(`- 1일 통상임금: ${won(r.ordinaryDailyWage)}`);
+      lines.push(`- 적용 기준: ${r.appliedWage === 'ordinary' ? '통상임금(평균임금보다 많아 이것으로 계산)' : '평균임금'}`);
+      if (!r.ordinaryWageChecked) lines.push('- 시급(hourlyWage)을 받지 않아 통상임금 하한은 확인하지 않았습니다. 시급을 주면 퇴직금이 더 커지는지 확인합니다.');
+    }
+  } else if (name === 'pay_notice') {
+    lines.push(r.notice);
+  }
+  if (r.note) lines.push(`- 참고: ${r.note}`);
+  lines.push(`- 근거: ${r.basis}`);
+  return lines.join('\n');
+}
+
 const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const SERVER_INFO = { name: 'alba-pay-keeper', version: PKG.version };
 
@@ -79,7 +116,9 @@ export function handle(msg) {
       instructions: '소상공인 사장님의 알바 급여 계산을 돕습니다. 금액은 반드시 도구로 계산하고, 도구가 준 숫자를 바꾸지 마세요.' });
   }
   if (method === 'ping') return ok({});
-  if (method === 'tools/list') return ok({ tools: TOOLS.map(({ fn, basis, ...t }) => t) });
+  if (method === 'tools/list') {
+    return ok({ tools: TOOLS.map(({ fn, basis, title, ...t }) => ({ ...t, annotations: { title, ...HINTS } })) });
+  }
   if (method === 'tools/call') {
     if (typeof params.name !== 'string') return err(-32602, 'params.name: 도구 이름(문자열)이 필요합니다');
     const tool = TOOLS.find((t) => t.name === params.name);
@@ -90,7 +129,7 @@ export function handle(msg) {
     if (problem) return fail(problem);
     try {
       const structuredContent = { ...tool.fn(args), basis: tool.basis };
-      return ok({ content: [{ type: 'text', text: JSON.stringify(structuredContent) }, { type: 'text', text: DISCLAIMER }],
+      return ok({ content: [{ type: 'text', text: summarize(tool.name, structuredContent) }, { type: 'text', text: DISCLAIMER }],
         structuredContent, isError: false });
     } catch (e) {
       if (e instanceof RangeError) return fail(e.message);

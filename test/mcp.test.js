@@ -13,7 +13,8 @@ test('주휴수당 도구 호출 결과는 42,800원', () => {
   const r = handle({ jsonrpc: '2.0', id: 2, method: 'tools/call',
     params: { name: 'weekly_holiday_pay', arguments: { weeklyHours: 20, hourlyWage: 10700 } } });
   assert.equal(r.result.isError, false);
-  assert.equal(JSON.parse(r.result.content[0].text).amount, 42800);
+  assert.equal(r.result.structuredContent.amount, 42800);
+  assert.match(r.result.content[0].text, /42,800원/);
 });
 test('잘못된 입력은 isError로, 없는 도구·메서드는 오류 코드로 답한다', () => {
   const bad = handle({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'weekly_holiday_pay', arguments: {} } });
@@ -45,7 +46,7 @@ test('도구 결과는 구조화된 값(structuredContent)과 근거 조문을 �
   const r = call('weekly_holiday_pay', { weeklyHours: 20, hourlyWage: 10700 }).result;
   assert.equal(r.structuredContent.amount, 42800);
   assert.match(r.structuredContent.basis, /근로기준법 제55조/);
-  assert.deepEqual(JSON.parse(r.content[0].text), r.structuredContent);
+  assert.match(r.content[0].text, /근로기준법 제55조/); // 글은 정리본(12/2 PlayMCP 규칙), 값은 structuredContent
 });
 test('퇴직금 도구는 시급을 받으면 통상임금 하한을 적용한다(2,476,800원)', () => {
   const r = call('severance_pay', { startDate: '2026-01-01', endDate: '2027-01-01', last3MonthsWages: 6470640,
@@ -72,8 +73,8 @@ test('모든 도구 스키마는 정의하지 않은 입력을 막고, 주휴·�
 test('초기화: 지원하는 프로토콜 버전은 그대로, 모르는 버전은 최신 지원 버전으로 답한다', () => {
   const v = (p) => handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: p } }).result.protocolVersion;
   assert.equal(v('2025-03-26'), '2025-03-26');
-  assert.equal(v('2099-01-01'), '2025-06-18');
-  assert.equal(v(undefined), '2025-06-18');
+  assert.equal(v('2099-01-01'), '2025-11-25');
+  assert.equal(v(undefined), '2025-11-25');
 });
 
 // ── HTTP 전송
