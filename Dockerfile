@@ -1,5 +1,10 @@
 FROM node:22-alpine
 
+# Remove bundled package managers not needed at runtime (zero runtime dependencies)
+RUN apk upgrade --no-cache \
+ && rm -rf /usr/local/lib/node_modules /opt/yarn* \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/yarnpkg /usr/local/bin/corepack
+
 WORKDIR /app
 
 COPY package.json ./
@@ -12,8 +17,5 @@ ENV PORT=8000
 EXPOSE 8000
 
 USER node
-
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:8000/healthz >/dev/null 2>&1 || exit 1
 
 CMD ["node", "src/mcp-server.js", "--http"]
